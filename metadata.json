@@ -1,0 +1,6 @@
+{
+  "name": "FSL LUDO",
+  "description": "A premium modern Ludo mobile game with smart AI opponents, real-time online multiplayer rooms, tournaments, customization shop, daily rewards, and complete multi-language game engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

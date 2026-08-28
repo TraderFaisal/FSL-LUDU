@@ -1,0 +1,171 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.core.localization.LocalAppStrings
+import com.example.ui.components.GamingButton
+import com.example.ui.theme.*
+
+@Composable
+fun OnboardingScreen(
+    onContinue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    var currentStep by remember { mutableIntStateOf(0) }
+
+    val steps = listOf(
+        Triple(
+            "👑 Modern Multiplayer Ludo",
+            "Compete with real players worldwide or challenge your friends in private custom rooms!",
+            "🌐"
+        ),
+        Triple(
+            "🤖 Smart Strategic AI",
+            "Train with intelligent bot opponents featuring Easy, Medium, and Hard strategic algorithms.",
+            "🤖"
+        ),
+        Triple(
+            "🏆 Tournaments & Real Rewards",
+            "Climb the global and country leaderboards, unlock custom dice & board skins, and claim daily rewards!",
+            "🏆"
+        )
+    )
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(BackgroundDark)
+            .padding(24.dp)
+            .testTag("onboarding_screen"),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            // Header
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(top = 24.dp)
+            ) {
+                Text(
+                    text = strings.appName,
+                    color = PrimaryGold,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = strings.tagline,
+                    color = SecondaryNeon,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.sp
+                )
+            }
+
+            // Hero Banner & Current Step Card
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .border(2.dp, PrimaryGold.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_ludo_hero_banner),
+                        contentDescription = "Game banner",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                val current = steps[currentStep]
+
+                Text(
+                    text = current.third,
+                    fontSize = 42.sp
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text(
+                    text = current.first,
+                    color = TextWhite,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = current.second,
+                    color = TextMuted,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // Indicators
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    steps.indices.forEach { index ->
+                        Box(
+                            modifier = Modifier
+                                .size(if (index == currentStep) 24.dp else 8.dp, 8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (index == currentStep) PrimaryGold else SurfaceCard)
+                        )
+                    }
+                }
+            }
+
+            // Action Button
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp)
+            ) {
+                GamingButton(
+                    text = if (currentStep < steps.size - 1) "NEXT" else "GET STARTED",
+                    onClick = {
+                        if (currentStep < steps.size - 1) {
+                            currentStep++
+                        } else {
+                            onContinue()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    testTag = "onboarding_next_button"
+                )
+            }
+        }
+    }
+}
