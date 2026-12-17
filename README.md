@@ -119,3 +119,20 @@ Play Smart. Roll Big. Win Together.
   <br/>
   © 2026 FSL Gaming. All Rights Reserved.
 </p>
+
+
+
+
+## 📜 License
+
+**Proprietary License – All Rights Reserved**
+
+Copyright © 2026 Faisal Ahmed | FSL GAMING.
+
+Unauthorized copying, modification, redistribution,
+or commercial use of this project is prohibited
+without prior written permission.
+
+See the [LICENSE](LICENSE) file for details.
+
+
