@@ -5,6 +5,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.VpnKey
+import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -24,6 +29,9 @@ import com.example.model.PlayerColor
 import com.example.model.UserProfile
 import com.example.multiplayer.MultiplayerManager
 import com.example.ui.components.GamingButton
+import com.example.ui.components.StaggeredEntrance
+import com.example.ui.components.VectorCoinIcon
+import com.example.ui.components.VectorCrownIcon
 import com.example.ui.theme.*
 
 @Composable
@@ -41,12 +49,12 @@ fun OnlineMultiplayerScreen(
     var selectedPlayers by remember { mutableIntStateOf(4) }
     var isSearching by remember { mutableStateOf(false) }
 
-    val roomState by multiplayerManager.roomState.collectAsState()
-
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(BackgroundDark)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(16.dp)
             .testTag("online_multiplayer_screen"),
         verticalArrangement = Arrangement.SpaceBetween
@@ -60,16 +68,17 @@ fun OnlineMultiplayerScreen(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(40.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(SurfaceCard)
                         .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
                         .clickable { onBack() }
                 ) {
-                    Text(
-                        text = "◀",
-                        color = TextWhite,
-                        fontSize = 14.sp
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = TextWhite,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
@@ -77,168 +86,212 @@ fun OnlineMultiplayerScreen(
                     text = strings.onlineMultiplayer,
                     color = TextWhite,
                     fontSize = 20.sp,
+                    fontFamily = DisplayFontFamily,
                     fontWeight = FontWeight.Bold
                 )
             }
 
-            // Quick Random Matchmaking
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+            StaggeredEntrance(index = 0) {
+                // Quick Random Matchmaking
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF1E293B), Color(0xFF0F172A))
+                            )
                         )
-                    )
-                    .border(1.dp, AccentBlue, RoundedCornerShape(16.dp))
-                    .clickable {
-                        isSearching = true
-                        val hostPlayer = Player(userProfile.id, userProfile.username, userProfile.avatarId, PlayerColor.RED)
-                        multiplayerManager.startQuickMatchmaking(hostPlayer) { matched ->
-                            onQuickMatchFound(matched)
+                        .border(1.dp, AccentBlue, RoundedCornerShape(16.dp))
+                        .clickable {
+                            isSearching = true
+                            val hostPlayer = Player(userProfile.id, userProfile.username, userProfile.avatarId, PlayerColor.RED)
+                            multiplayerManager.startQuickMatchmaking(hostPlayer) { matched ->
+                                onQuickMatchFound(matched)
+                            }
                         }
-                    }
-                    .padding(16.dp)
-                    .testTag("quick_match_card")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                        .padding(16.dp)
+                        .testTag("quick_match_card")
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(AccentBlue.copy(alpha = 0.2f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(text = "⚡", fontSize = 24.sp)
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isSearching) "SEARCHING OPPONENTS..." else "QUICK MATCHMAKING",
-                            color = AccentBlue,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        Text(
-                            text = if (isSearching) "Finding high-rank players..." else "Instant 4-player global multiplayer match",
-                            color = TextMuted,
-                            fontSize = 11.sp
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(AccentBlue.copy(alpha = 0.2f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = AccentBlue,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isSearching) "SEARCHING OPPONENTS..." else "QUICK MATCHMAKING",
+                                color = AccentBlue,
+                                fontSize = 15.sp,
+                                fontFamily = DisplayFontFamily,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = if (isSearching) "Finding high-rank players..." else "Instant 4-player global multiplayer match",
+                                color = TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Create Room Section
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(SurfaceCard)
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                    .padding(16.dp)
-            ) {
-                Text(text = "👑 " + strings.createRoom, color = CoinGold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(text = "Select Entry Fee", color = TextMuted, fontSize = 11.sp)
-                Row(
+            StaggeredEntrance(index = 1) {
+                // Create Room Section
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SurfaceCard)
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        .padding(16.dp)
                 ) {
-                    listOf(500, 1000, 2500).forEach { fee ->
-                        val isSelected = selectedFee == fee
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSelected) AccentBlue else Color(0xFF0F172A))
-                                .border(
-                                    1.dp,
-                                    if (isSelected) AccentBlue else Color.White.copy(alpha = 0.06f),
-                                    RoundedCornerShape(10.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        VectorCrownIcon(size = 18.dp, tint = CoinGold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.createRoom,
+                            color = CoinGold,
+                            fontSize = 15.sp,
+                            fontFamily = TitleFontFamily,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(text = "Select Entry Fee", color = TextMuted, fontSize = 11.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(500, 1000, 2500).forEach { fee ->
+                            val isSelected = selectedFee == fee
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSelected) AccentBlue else Color(0xFF0F172A))
+                                    .border(
+                                        1.dp,
+                                        if (isSelected) AccentBlue else Color.White.copy(alpha = 0.06f),
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { selectedFee = fee }
+                                    .padding(vertical = 10.dp)
+                            ) {
+                                VectorCoinIcon(size = 13.dp, animated = isSelected)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "$fee",
+                                    color = if (isSelected) Color.White else TextWhite,
+                                    fontSize = 12.sp,
+                                    fontFamily = MonoFontFamily,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                .clickable { selectedFee = fee }
-                                .padding(vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = "🪙 $fee",
-                                color = if (isSelected) Color.White else TextWhite,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    GamingButton(
+                        text = "CREATE ROOM (FSL)",
+                        icon = "CROWN",
+                        onClick = {
+                            val host = Player(userProfile.id, userProfile.username, userProfile.avatarId, PlayerColor.RED)
+                            multiplayerManager.createRoom(host, selectedPlayers, selectedFee)
+                            onRoomCreatedOrJoined()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "create_room_btn"
+                    )
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                GamingButton(
-                    text = "CREATE ROOM (FSL)",
-                    onClick = {
-                        val host = Player(userProfile.id, userProfile.username, userProfile.avatarId, PlayerColor.RED)
-                        multiplayerManager.createRoom(host, selectedPlayers, selectedFee)
-                        onRoomCreatedOrJoined()
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "create_room_btn"
-                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Join Room Section
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(SurfaceCard)
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                    .padding(16.dp)
-            ) {
-                Text(text = "🔑 " + strings.joinRoom, color = AccentEmerald, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = joinCodeInput,
-                    onValueChange = { joinCodeInput = it.uppercase() },
-                    placeholder = { Text("e.g. FSL123", color = TextMuted, fontSize = 13.sp) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextWhite,
-                        unfocusedTextColor = TextWhite,
-                        focusedBorderColor = AccentEmerald,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.1f)
-                    ),
-                    shape = RoundedCornerShape(12.dp),
+            StaggeredEntrance(index = 2) {
+                // Join Room Section
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("room_code_input")
-                )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(SurfaceCard)
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        .padding(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.VpnKey,
+                            contentDescription = null,
+                            tint = AccentEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.joinRoom,
+                            color = AccentEmerald,
+                            fontSize = 15.sp,
+                            fontFamily = TitleFontFamily,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                GamingButton(
-                    text = "JOIN BY CODE",
-                    onClick = {
-                        val joiningP = Player(userProfile.id, userProfile.username, userProfile.avatarId, PlayerColor.YELLOW)
-                        multiplayerManager.joinRoom(joinCodeInput, joiningP)
-                        onRoomCreatedOrJoined()
-                    },
-                    gradient = Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF059669))),
-                    textColor = Color.White,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "join_room_btn"
-                )
+                    OutlinedTextField(
+                        value = joinCodeInput,
+                        onValueChange = { joinCodeInput = it.uppercase() },
+                        placeholder = { Text("e.g. FSL123", color = TextMuted, fontSize = 13.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = TextWhite,
+                            unfocusedTextColor = TextWhite,
+                            focusedBorderColor = AccentEmerald,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.1f)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("room_code_input")
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    GamingButton(
+                        text = "JOIN BY CODE",
+                        icon = "BOLT",
+                        onClick = {
+                            val joiningP = Player(userProfile.id, userProfile.username, userProfile.avatarId, PlayerColor.YELLOW)
+                            multiplayerManager.joinRoom(joinCodeInput, joiningP)
+                            onRoomCreatedOrJoined()
+                        },
+                        gradient = Brush.horizontalGradient(listOf(Color(0xFF10B981), Color(0xFF059669))),
+                        textColor = Color.White,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "join_room_btn"
+                    )
+                }
             }
         }
     }

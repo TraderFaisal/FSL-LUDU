@@ -5,9 +5,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,6 +23,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.localization.LocalAppStrings
 import com.example.model.LeaderboardEntry
+import com.example.ui.components.AnimatedSemanticIcon
+import com.example.ui.components.StaggeredEntrance
+import com.example.ui.components.VectorCrownIcon
 import com.example.ui.theme.*
 
 @Composable
@@ -35,6 +41,8 @@ fun LeaderboardScreen(
         modifier = modifier
             .fillMaxSize()
             .background(BackgroundDark)
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(16.dp)
             .testTag("leaderboard_screen")
     ) {
@@ -46,16 +54,17 @@ fun LeaderboardScreen(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(40.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(SurfaceCard)
                     .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
                     .clickable { onBack() }
             ) {
-                Text(
-                    text = "◀",
-                    color = TextWhite,
-                    fontSize = 14.sp
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = TextWhite,
+                    modifier = Modifier.size(18.dp)
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -63,6 +72,7 @@ fun LeaderboardScreen(
                 text = strings.leaderboard,
                 color = TextWhite,
                 fontSize = 20.sp,
+                fontFamily = DisplayFontFamily,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -76,7 +86,7 @@ fun LeaderboardScreen(
                 .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(14.dp))
                 .padding(4.dp)
         ) {
-            listOf("Global", "🇧🇩 Bangladesh", "Friends").forEach { tab ->
+            listOf("Global", "Bangladesh", "Friends").forEach { tab ->
                 val isSelected = selectedTab == tab
                 Box(
                     contentAlignment = Alignment.Center,
@@ -104,7 +114,7 @@ fun LeaderboardScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            items(leaderboard) { entry ->
+            itemsIndexed(leaderboard) { idx, entry ->
                 val isTop3 = entry.rank in 1..3
                 val rankColor = when (entry.rank) {
                     1 -> CoinGold
@@ -113,60 +123,74 @@ fun LeaderboardScreen(
                     else -> TextMuted
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isTop3) SurfaceCard else Color(0xFF0F172A))
-                        .border(
-                            1.dp,
-                            if (isTop3) rankColor.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.05f),
-                            RoundedCornerShape(14.dp)
-                        )
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Text(
-                        text = "#${entry.rank}",
-                        color = rankColor,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Black,
-                        modifier = Modifier.width(34.dp)
-                    )
-
-                    Box(
-                        contentAlignment = Alignment.Center,
+                StaggeredEntrance(index = idx) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF0B1120))
-                            .border(1.dp, rankColor.copy(alpha = 0.4f), CircleShape)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (isTop3) SurfaceCard else Color(0xFF0F172A))
+                            .border(
+                                1.dp,
+                                if (isTop3) rankColor.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.05f),
+                                RoundedCornerShape(14.dp)
+                            )
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Text(text = "👑", fontSize = 16.sp)
-                    }
-
-                    Spacer(modifier = Modifier.width(10.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "${entry.username} ${entry.country}",
-                            color = TextWhite,
+                            text = "#${entry.rank}",
+                            color = rankColor,
+                            fontSize = 15.sp,
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.width(34.dp)
+                        )
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF0B1120))
+                                .border(1.dp, rankColor.copy(alpha = 0.4f), CircleShape)
+                        ) {
+                            VectorCrownIcon(size = 18.dp, tint = rankColor)
+                        }
+
+                        Spacer(modifier = Modifier.width(10.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = entry.username,
+                                    color = TextWhite,
+                                    fontSize = 13.sp,
+                                    fontFamily = TitleFontFamily,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                AnimatedSemanticIcon(
+                                    iconKey = entry.country,
+                                    tint = rankColor,
+                                    size = 17.dp,
+                                    animated = false
+                                )
+                            }
+                            Text(
+                                text = "Lv.${entry.level} • ${entry.wins} Wins",
+                                color = TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        Text(
+                            text = "${entry.points} pts",
+                            color = CoinGold,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Lv.${entry.level} • ${entry.wins} Wins",
-                            color = TextMuted,
-                            fontSize = 11.sp
+                            fontFamily = MonoFontFamily,
+                            fontWeight = FontWeight.ExtraBold
                         )
                     }
-
-                    Text(
-                        text = "${entry.points} pts",
-                        color = CoinGold,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
                 }
             }
         }

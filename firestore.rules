@@ -1,0 +1,402 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Authentication & RBAC Helpers
+    // ===============================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdminEmail() {
+      return isEmailVerified() && request.auth.token.email == 'faisalahmed.help@gmail.com';
+    }
+
+    function hasAdminDoc() {
+      return isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function adminRole() {
+      return hasAdminDoc()
+        ? get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role
+        : 'USER';
+    }
+
+    function isSuperAdmin() {
+      return isSuperAdminEmail() || (isEmailVerified() && adminRole() == 'SUPER_ADMIN');
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || (isEmailVerified() && adminRole() in ['SUPER_ADMIN', 'ADMIN']);
+    }
+
+    function isModerator() {
+      return isAdmin() || (isEmailVerified() && adminRole() == 'MODERATOR');
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function strLen(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function optStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isCreatedNow() {
+      return request.resource.data.createdAt is timestamp && request.resource.data.createdAt <= request.time;
+    }
+
+    function createdUnchanged() {
+      return request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // /users/{userId}
+    // ===============================================================
+    function isValidUserCreate(userId) {
+      let d = request.resource.data;
+      let expectedRole = isSuperAdminEmail() ? 'SUPER_ADMIN' : 'USER';
+      return isValidId(userId)
+        && d.uid == request.auth.uid
+        && d.uid == userId
+        && strLen(d.displayName, 1, 64)
+        && strLen(d.email, 3, 160)
+        && optStr(d.get('photoUrl', null), 512)
+        && (d.role == 'USER' || (isSuperAdminEmail() && d.role == expectedRole))
+        && d.accountStatus == 'ACTIVE'
+        && d.level is int && d.level >= 1 && d.level <= 999
+        && d.coins is int && d.coins >= 0
+        && d.gems is int && d.gems >= 0
+        && isCreatedNow();
+    }
+
+    function isValidUserSelfUpdate() {
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+      return !changed.hasAny(['uid', 'role', 'accountStatus', 'suspiciousFlags', 'rateLimitedUntilMs', 'createdAt', 'email'])
+        && changed.hasOnly([
+          'displayName', 'photoUrl', 'level', 'xp', 'coins', 'gems',
+          'totalMatches', 'wins', 'losses', 'winRate', 'longestStreak', 'currentStreak',
+          'tokensCaptured', 'sixesRolled', 'equippedBoardTheme', 'equippedDiceColor',
+          'equippedDiceAnim', 'equippedVictoryEffect', 'equippedTokenSkin', 'equippedFrame',
+          'country', 'vip', 'vipDaysRemaining', 'preferredLanguage', 'soundEnabled',
+          'vibrationEnabled', 'lastLoginAtMs', 'updatedAt'
+        ])
+        && strLen(d.displayName, 1, 64)
+        && optStr(d.get('photoUrl', null), 512)
+        && d.coins is int && d.coins >= 0
+        && d.gems is int && d.gems >= 0;
+    }
+
+    function isValidUserAdminUpdate() {
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+      return d.uid == resource.data.uid
+        && createdUnchanged()
+        && d.role in ['SUPER_ADMIN', 'ADMIN', 'MODERATOR', 'USER']
+        && d.accountStatus in ['ACTIVE', 'SUSPENDED', 'BANNED']
+        && (!changed.hasAny(['role']) || isSuperAdmin())
+        && changed.hasOnly([
+          'role', 'accountStatus', 'suspensionReason', 'suspiciousFlags',
+          'rateLimitedUntilMs', 'coins', 'gems', 'level', 'vip',
+          'vipDaysRemaining', 'updatedAt'
+        ]);
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isModerator();
+      allow list: if isModerator();
+      allow create: if isOwner(userId) && isValidUserCreate(userId);
+      allow update: if (isOwner(userId) && isValidUserSelfUpdate())
+                    || (isAdmin() && isValidUserAdminUpdate());
+      allow delete: if isOwner(userId) || isSuperAdmin();
+    }
+
+    // ===============================================================
+    // /admins/{adminUid}
+    // ===============================================================
+    function isValidAdminRoleDoc(adminUid) {
+      let d = request.resource.data;
+      return isValidId(adminUid)
+        && d.uid == adminUid
+        && strLen(d.email, 3, 160)
+        && d.role in ['SUPER_ADMIN', 'ADMIN', 'MODERATOR']
+        && d.mfaEnabled is bool
+        && d.grantedByUid == request.auth.uid
+        && (resource == null ? isCreatedNow() : createdUnchanged());
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) || isModerator();
+      allow list: if isModerator();
+      allow create, update: if isSuperAdmin() && isValidAdminRoleDoc(adminUid);
+      allow delete: if isSuperAdmin() && adminUid != request.auth.uid;
+    }
+
+    // ===============================================================
+    // /rooms/{roomId}
+    // ===============================================================
+    function isValidRoomCreate() {
+      let d = request.resource.data;
+      return strLen(d.roomId, 3, 128)
+        && strLen(d.displayCode, 3, 32)
+        && d.hostUid == request.auth.uid
+        && strLen(d.mode, 2, 48)
+        && strLen(d.variant, 2, 48)
+        && d.environment in ['PUBLIC_COMPETITIVE', 'LOCAL_PASS_PLAY', 'PRIVATE_TESTING']
+        && (d.environment != 'PRIVATE_TESTING' || isModerator())
+        && d.status in ['WAITING', 'ACTIVE', 'PAUSED', 'COMPLETED', 'CANCELLED']
+        && d.maxPlayers is int && d.maxPlayers >= 2 && d.maxPlayers <= 6
+        && d.teamMode is bool
+        && isCreatedNow();
+    }
+
+    function isValidRoomUpdate() {
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+      return d.roomId == resource.data.roomId
+        && d.hostUid == resource.data.hostUid
+        && d.environment == resource.data.environment
+        && createdUnchanged()
+        && d.status in ['WAITING', 'ACTIVE', 'PAUSED', 'COMPLETED', 'CANCELLED']
+        && changed.hasOnly([
+          'status', 'turnCount', 'totalRolls', 'currentTurnPlayerName',
+          'playersSummary', 'winnerSummary', 'winnerVerificationSummary',
+          'riskScore', 'suspiciousCount', 'lastActivityAtMs', 'reported', 'endedAtMs'
+        ]);
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isModerator() || (isSignedIn() && resource.data.environment != 'PRIVATE_TESTING') || (isSignedIn() && resource.data.hostUid == request.auth.uid);
+      allow list: if isModerator() || (isSignedIn() && resource.data.environment != 'PRIVATE_TESTING');
+      allow create: if isSignedIn() && isValidRoomCreate();
+      allow update: if (isModerator() || (isSignedIn() && resource.data.hostUid == request.auth.uid)) && isValidRoomUpdate();
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /matches/{matchId}
+    // ===============================================================
+    function isValidMatchCreate() {
+      let d = request.resource.data;
+      return d.ownerUid == request.auth.uid
+        && strLen(d.mode, 2, 80)
+        && d.rank is int && d.rank >= 1 && d.rank <= 6
+        && d.coinsEarned is int && d.coinsEarned >= 0
+        && d.xpEarned is int && d.xpEarned >= 0
+        && d.tokensCaptured is int && d.tokensCaptured >= 0
+        && d.reported is bool
+        && isCreatedNow();
+    }
+
+    match /matches/{matchId} {
+      allow get: if isModerator() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow list: if isModerator() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidMatchCreate();
+      allow update: if isModerator()
+        || (isSignedIn() && resource.data.ownerUid == request.auth.uid
+            && request.resource.data.ownerUid == resource.data.ownerUid
+            && createdUnchanged()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reported', 'reportReason']));
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /admin_activity_logs/{logId}
+    // ===============================================================
+    function isValidAuditLogCreate() {
+      let d = request.resource.data;
+      return d.actorUid == request.auth.uid
+        && strLen(d.action, 2, 80)
+        && strLen(d.details, 1, 500)
+        && d.authorized is bool
+        && d.rateLimited is bool
+        && isCreatedNow();
+    }
+
+    match /admin_activity_logs/{logId} {
+      allow get, list: if isModerator();
+      allow create: if isModerator() && isValidAuditLogCreate();
+      allow update, delete: if false;
+    }
+
+    // ===============================================================
+    // /app_settings/{settingId}
+    // ===============================================================
+    function isValidAppSettings() {
+      let d = request.resource.data;
+      return d.maintenanceMode is bool
+        && optStr(d.get('maintenanceMessage', null), 500)
+        && d.aiEnabled is bool
+        && strLen(d.aiModel, 3, 80)
+        && d.aiDailyUserQuota is int && d.aiDailyUserQuota >= 0 && d.aiDailyUserQuota <= 1000
+        && d.aiRateLimitPerMinute is int && d.aiRateLimitPerMinute >= 1 && d.aiRateLimitPerMinute <= 60
+        && d.adsEnabled is bool
+        && d.maxPlayersAllowed is int && d.maxPlayersAllowed >= 2 && d.maxPlayersAllowed <= 6
+        && d.updatedByUid == request.auth.uid
+        && (resource == null ? isCreatedNow() : createdUnchanged());
+    }
+
+    match /app_settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidAppSettings();
+      allow delete: if isSuperAdmin();
+    }
+
+    // ===============================================================
+    // /ai_usage/{usageId}
+    // ===============================================================
+    function isValidAiUsageCreate() {
+      let d = request.resource.data;
+      return d.userUid == request.auth.uid
+        && strLen(d.feature, 2, 64)
+        && strLen(d.model, 3, 80)
+        && d.status in ['SUCCESS', 'ERROR', 'BLOCKED_QUOTA', 'FALLBACK_SUCCESS']
+        && d.latencyMs is int && d.latencyMs >= 0 && d.latencyMs <= 120000
+        && d.tokenEstimate is int && d.tokenEstimate >= 0
+        && isCreatedNow();
+    }
+
+    match /ai_usage/{usageId} {
+      allow get, list: if isModerator() || (isSignedIn() && resource.data.userUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidAiUsageCreate();
+      allow update, delete: if false;
+    }
+
+    // ===============================================================
+    // /support_tickets/{ticketId}
+    // ===============================================================
+    function isValidTicketCreate() {
+      let d = request.resource.data;
+      return d.userUid == request.auth.uid
+        && strLen(d.subject, 2, 120)
+        && strLen(d.message, 2, 1500)
+        && d.status == 'OPEN'
+        && isCreatedNow();
+    }
+
+    match /support_tickets/{ticketId} {
+      allow get, list: if isModerator() || (isSignedIn() && resource.data.userUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidTicketCreate();
+      allow update: if isModerator() && createdUnchanged()
+        && request.resource.data.userUid == resource.data.userUid
+        && request.resource.data.status in ['OPEN', 'IN_REVIEW', 'RESOLVED', 'CLOSED'];
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /user_reports/{reportId}
+    // ===============================================================
+    function isValidReportCreate() {
+      let d = request.resource.data;
+      return d.reporterUid == request.auth.uid
+        && strLen(d.reason, 2, 120)
+        && optStr(d.get('details', null), 1000)
+        && d.status == 'OPEN'
+        && isCreatedNow();
+    }
+
+    match /user_reports/{reportId} {
+      allow get, list: if isModerator() || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
+      allow create: if isSignedIn() && isValidReportCreate();
+      allow update: if isModerator() && createdUnchanged()
+        && request.resource.data.reporterUid == resource.data.reporterUid
+        && request.resource.data.status in ['OPEN', 'REVIEWED', 'DISMISSED'];
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /payment_orders/{orderId}
+    // ===============================================================
+    function isValidPaymentOrderCreate() {
+      let d = request.resource.data;
+      return d.userId == request.auth.uid
+        && strLen(d.id, 3, 64)
+        && strLen(d.packageId, 2, 64)
+        && strLen(d.transactionId, 2, 64)
+        && d.amountBdt is int && d.amountBdt >= 0
+        && d.status == 'PENDING'
+        && isCreatedNow();
+    }
+
+    match /payment_orders/{orderId} {
+      allow get, list: if isModerator() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidPaymentOrderCreate();
+      allow update: if isAdmin() && createdUnchanged()
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED'];
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // /login_activity/{activityId}
+    // ===============================================================
+    function isValidLoginActivityCreate() {
+      let d = request.resource.data;
+      return d.uid == request.auth.uid
+        && strLen(d.email, 3, 160)
+        && strLen(d.eventType, 2, 64)
+        && d.suspicious is bool
+        && isCreatedNow();
+    }
+
+    match /login_activity/{activityId} {
+      allow get, list: if isModerator() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isSignedIn() && isValidLoginActivityCreate();
+      allow update, delete: if false;
+    }
+
+    // ===============================================================
+    // /suspicious_events/{eventId}
+    // ===============================================================
+    function isValidSuspiciousEventCreate() {
+      let d = request.resource.data;
+      return strLen(d.eventId, 3, 64)
+        && strLen(d.roomId, 3, 128)
+        && d.reportedByUid == request.auth.uid
+        && strLen(d.eventType, 3, 64)
+        && d.severityWeight is int && d.severityWeight >= 1 && d.severityWeight <= 100
+        && strLen(d.details, 1, 320)
+        && d.reviewStatus == 'PENDING_REVIEW'
+        && isCreatedNow();
+    }
+
+    function isValidSuspiciousEventReview() {
+      let d = request.resource.data;
+      let changed = d.diff(resource.data).affectedKeys();
+      return createdUnchanged()
+        && d.eventId == resource.data.eventId
+        && d.roomId == resource.data.roomId
+        && d.reportedByUid == resource.data.reportedByUid
+        && d.reviewStatus in ['PENDING_REVIEW', 'CONFIRMED_ABUSE', 'DISMISSED']
+        && changed.hasOnly(['reviewStatus', 'reviewedByUid', 'reviewNote', 'updatedAt']);
+    }
+
+    match /suspicious_events/{eventId} {
+      allow get, list: if isModerator();
+      allow create: if isSignedIn() && isValidSuspiciousEventCreate();
+      allow update: if isModerator() && isValidSuspiciousEventReview();
+      allow delete: if false;
+    }
+  }
+}

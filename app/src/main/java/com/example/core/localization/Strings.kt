@@ -1,11 +1,10 @@
 package com.example.core.localization
 
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 
 enum class AppLanguage(val code: String, val displayName: String, val flag: String) {
-    ENGLISH("en", "English", "🇺🇸"),
-    BENGALI("bn", "বাংলা", "🇧🇩")
+    ENGLISH("en", "English", "US"),
+    BENGALI("bn", "বাংলা", "BD")
 }
 
 data class AppStrings(
@@ -66,7 +65,23 @@ data class AppStrings(
     val totalMatches: String = "Total Matches",
     val sixRolled: String = "Rolled a 6! Extra turn!",
     val tokenCaptured: String = "Token Captured!",
-    val safeZone: String = "Safe Zone"
+    val safeZone: String = "Safe Zone",
+    // Advanced features & Studio
+    val boardStudio: String = "Board Studio",
+    val spinWheel: String = "Spin & Win",
+    val missions: String = "Missions",
+    val matchHistory: String = "History",
+    val howToPlay: String = "How to Play",
+    val autoPilot: String = "Auto Pilot",
+    val powerUps: String = "Power-Ups",
+    val chooseYourColor: String = "CHOOSE YOUR COLOR",
+    val gameVariant: String = "GAME VARIANT",
+    val equipBoard: String = "EQUIP BOARD",
+    val equipped: String = "EQUIPPED",
+    val switchBoard: String = "Switch Board",
+    val passAndPlay: String = "PASS & PLAY (2-6P)",
+    val fastDice: String = "Fast Dice",
+    val undoMove: String = "Undo Move"
 )
 
 val EnglishStrings = AppStrings()
@@ -129,7 +144,22 @@ val BengaliStrings = AppStrings(
     totalMatches = "মোট ম্যাচ",
     sixRolled = "৬ পড়েছে! আবার চালুন!",
     tokenCaptured = "ঘুঁটি কাটা পড়েছে!",
-    safeZone = "নিরাপদ ঘর"
+    safeZone = "নিরাপদ ঘর",
+    boardStudio = "বোর্ড স্টুডিও",
+    spinWheel = "স্পিন হুইল",
+    missions = "মিশন",
+    matchHistory = "ম্যাচ হিস্ট্রি",
+    howToPlay = "খেলার নিয়ম",
+    autoPilot = "অটো পাইলট",
+    powerUps = "পাওয়ার-আপস",
+    chooseYourColor = "আপনার রঙ বেছে নিন",
+    gameVariant = "গেমের ধরন",
+    equipBoard = "বোর্ড ব্যবহার করুন",
+    equipped = "ব্যবহৃত হচ্ছে",
+    switchBoard = "বোর্ড বদলান",
+    passAndPlay = "পাস অ্যান্ড প্লে (২-৬ জন)",
+    fastDice = "দ্রুত ডাইস",
+    undoMove = "চাল ফেরত"
 )
 
 val LocalAppStrings = staticCompositionLocalOf { EnglishStrings }

@@ -1,0 +1,12 @@
+{
+  "firestore": {
+    "single_project_mode": true,
+    "database": "ai-studio-android-fslludo-ef01f86a-8fd7-4572-9ac9-e1bbcb0ec524",
+    "rules": "firestore.rules"
+  },
+  "emulators": {
+    "firestore": {
+      "port": 8085
+    }
+  }
+}

@@ -31,6 +31,10 @@ val AccentIndigo = Color(0xFF6366F1)   // Indigo 500
 val AccentPurple = Color(0xFF8B5CF6)   // Violet 500
 val AccentEmerald = Color(0xFF10B981)  // Emerald 500
 val AccentEmeraldDark = Color(0xFF047857) // Emerald 700
+val NeonGreenPrimary = Color(0xFF10B981)
+val NeonGreenGlow = Color(0xFF00FF87)
+val GlassSurfaceCard = Color(0xFF111C2E)
+val GlassBorderGreen = Color(0xFF10B981)
 val AccentRose = Color(0xFFF43F5E)     // Rose 500
 val AccentRoseDark = Color(0xFFBE123C) // Rose 700
 val AccentOrange = Color(0xFFEA580C)   // Orange 600
@@ -71,6 +75,14 @@ val LudoYellowDark = Color(0xFFD97706)
 val LudoBlue = Color(0xFF3B82F6)
 val LudoBlueLight = Color(0xFF60A5FA)
 val LudoBlueDark = Color(0xFF1D4ED8)
+
+val LudoPurple = Color(0xFFA855F7)
+val LudoPurpleLight = Color(0xFFC084FC)
+val LudoPurpleDark = Color(0xFF7E22CE)
+
+val LudoOrange = Color(0xFFF97316)
+val LudoOrangeLight = Color(0xFFFB923C)
+val LudoOrangeDark = Color(0xFFC2410C)
 
 // Currency & Accents
 val CoinGold = Color(0xFFFBBF24)

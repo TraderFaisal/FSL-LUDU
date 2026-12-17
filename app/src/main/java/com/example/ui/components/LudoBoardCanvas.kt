@@ -1,442 +1,966 @@
 package com.example.ui.components
 
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.model.*
-import com.example.ui.theme.*
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
-
-/**
- * Standard 15x15 Ludo Board Grid Coordinates
- */
-object BoardGridCoordinates {
-    // 52-step track coordinates (col, row) on 15x15 grid (0-indexed)
-    val TRACK_CELLS: List<Pair<Int, Int>> = listOf(
-        // Red start (bottom-left area ascending)
-        Pair(6, 13), // 0 (Red Start Safe)
-        Pair(6, 12), // 1
-        Pair(6, 11), // 2
-        Pair(6, 10), // 3
-        Pair(6, 9),  // 4
-        // Turn left into green horizontal arm
-        Pair(5, 8),  // 5
-        Pair(4, 8),  // 6
-        Pair(3, 8),  // 7
-        Pair(2, 8),  // 8 (Safe Star)
-        Pair(1, 8),  // 9
-        Pair(0, 8),  // 10
-        Pair(0, 7),  // 11 (Green turn)
-        Pair(0, 6),  // 12
-        // Green start (top-left moving right)
-        Pair(1, 6),  // 13 (Green Start Safe)
-        Pair(2, 6),  // 14
-        Pair(3, 6),  // 15
-        Pair(4, 6),  // 16
-        Pair(5, 6),  // 17
-        // Turn up into yellow vertical arm
-        Pair(6, 5),  // 18
-        Pair(6, 4),  // 19
-        Pair(6, 3),  // 20
-        Pair(6, 2),  // 21 (Safe Star)
-        Pair(6, 1),  // 22
-        Pair(6, 0),  // 23
-        Pair(7, 0),  // 24 (Yellow turn)
-        Pair(8, 0),  // 25
-        // Yellow start (top-right moving down)
-        Pair(8, 1),  // 26 (Yellow Start Safe)
-        Pair(8, 2),  // 27
-        Pair(8, 3),  // 28
-        Pair(8, 4),  // 29
-        Pair(8, 5),  // 30
-        // Turn right into blue horizontal arm
-        Pair(9, 6),  // 31
-        Pair(10, 6), // 32
-        Pair(11, 6), // 33
-        Pair(12, 6), // 34 (Safe Star)
-        Pair(13, 6), // 35
-        Pair(14, 6), // 36
-        Pair(14, 7), // 37 (Blue turn)
-        Pair(14, 8), // 38
-        // Blue start (bottom-right moving left)
-        Pair(13, 8), // 39 (Blue Start Safe)
-        Pair(12, 8), // 40
-        Pair(11, 8), // 41
-        Pair(10, 8), // 42
-        Pair(9, 8),  // 43
-        // Turn down into red vertical arm
-        Pair(8, 9),  // 44
-        Pair(8, 10), // 45
-        Pair(8, 11), // 46
-        Pair(8, 12), // 47 (Safe Star)
-        Pair(8, 13), // 48
-        Pair(8, 14), // 49
-        Pair(7, 14), // 50 (Red turn)
-        Pair(6, 14)  // 51
-    )
-
-    // 5-step Home Columns for each color
-    val HOME_PATHS: Map<PlayerColor, List<Pair<Int, Int>>> = mapOf(
-        PlayerColor.RED to listOf(Pair(7, 13), Pair(7, 12), Pair(7, 11), Pair(7, 10), Pair(7, 9)),
-        PlayerColor.GREEN to listOf(Pair(1, 7), Pair(2, 7), Pair(3, 7), Pair(4, 7), Pair(5, 7)),
-        PlayerColor.YELLOW to listOf(Pair(7, 1), Pair(7, 2), Pair(7, 3), Pair(7, 4), Pair(7, 5)),
-        PlayerColor.BLUE to listOf(Pair(13, 7), Pair(12, 7), Pair(11, 7), Pair(10, 7), Pair(9, 7))
-    )
-
-    // Yard base positions (4 token slots in each 6x6 corner)
-    val BASE_POSITIONS: Map<PlayerColor, List<Pair<Float, Float>>> = mapOf(
-        PlayerColor.RED to listOf(Pair(1.8f, 10.8f), Pair(3.8f, 10.8f), Pair(1.8f, 12.8f), Pair(3.8f, 12.8f)),
-        PlayerColor.GREEN to listOf(Pair(1.8f, 1.8f), Pair(3.8f, 1.8f), Pair(1.8f, 3.8f), Pair(3.8f, 3.8f)),
-        PlayerColor.YELLOW to listOf(Pair(10.8f, 1.8f), Pair(12.8f, 1.8f), Pair(10.8f, 3.8f), Pair(12.8f, 3.8f)),
-        PlayerColor.BLUE to listOf(Pair(10.8f, 10.8f), Pair(12.8f, 10.8f), Pair(10.8f, 12.8f), Pair(12.8f, 12.8f))
-    )
-}
 
 @Composable
 fun LudoBoardCanvas(
     players: List<Player>,
+    currentTurnPlayerColor: PlayerColor?,
     selectableTokenIds: Set<Int>,
-    activePlayerColor: PlayerColor,
-    onTokenClicked: (Int) -> Unit,
+    onTokenSelected: (Int) -> Unit,
+    boardThemeName: String = "Classic",
+    tokenSkinName: String = "Royal Crown",
+    movePreviews: Map<Int, MovePreviewInfo> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
-    // Pulse animation for selectable tokens
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+    val theme = remember(boardThemeName) { BoardThemeCatalog.resolve(boardThemeName) }
+    val isSixPlayerBoard = remember(players) {
+        players.size > 4 || players.any { it.color == PlayerColor.PURPLE || it.color == PlayerColor.ORANGE }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "boardPulse")
     val pulseScale by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
+        initialValue = 0.85f,
         targetValue = 1.25f,
         animationSpec = infiniteRepeatable(
             animation = tween(600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "tokenPulse"
+        label = "pulseScale"
     )
 
-    Surface(
-        modifier = modifier
-            .aspectRatio(1f)
-            .fillMaxWidth()
-            .testTag("ludo_board_canvas"),
-        shape = RoundedCornerShape(18.dp),
-        color = Color(0xFF0B1120),
-        shadowElevation = 14.dp,
-        border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.15f))
-    ) {
-        var tokenLocations by remember { mutableStateOf<List<Triple<Int, Offset, Float>>>(emptyList()) }
+    val pulseAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulseAlpha"
+    )
 
+    var boardSizePx by remember { mutableFloatStateOf(0f) }
+
+    val frameShape = if (theme.isReferenceClassic) RoundedCornerShape(2.dp) else RoundedCornerShape(22.dp)
+    val innerShape = if (theme.isReferenceClassic) RoundedCornerShape(0.dp) else RoundedCornerShape(16.dp)
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .then(
+                if (theme.isReferenceClassic) {
+                    Modifier
+                        .shadow(16.dp, frameShape, spotColor = Color.Black.copy(alpha = 0.55f))
+                        .clip(frameShape)
+                        .background(Color(0xFF0A2244))
+                        .border(1.5.dp, Color(0xFF0A2244), frameShape)
+                        .padding(0.dp)
+                } else {
+                    Modifier
+                        .shadow(20.dp, frameShape, spotColor = theme.frameInnerBorder.copy(alpha = 0.45f))
+                        .clip(frameShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(theme.frameOuterColor, theme.boardSurfaceBottom)
+                            )
+                        )
+                        .border(3.dp, theme.frameInnerBorder.copy(alpha = 0.75f), frameShape)
+                        .padding(6.dp)
+                }
+            )
+            .testTag("ludo_board_canvas")
+    ) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(6.dp)
-                .pointerInput(selectableTokenIds, tokenLocations) {
+                .clip(innerShape)
+                .pointerInput(players, selectableTokenIds, currentTurnPlayerColor, isSixPlayerBoard) {
                     detectTapGestures { tapOffset ->
-                        // Check if tap hit any selectable token
-                        for ((tokenId, center, radius) in tokenLocations) {
-                            if (selectableTokenIds.contains(tokenId)) {
-                                val distance = (tapOffset - center).getDistance()
-                                if (distance <= radius * 1.6f) {
-                                    onTokenClicked(tokenId)
-                                    break
+                        if (boardSizePx <= 0f || currentTurnPlayerColor == null || selectableTokenIds.isEmpty()) return@detectTapGestures
+                        val activePlayer = players.firstOrNull { it.color == currentTurnPlayerColor } ?: return@detectTapGestures
+
+                        if (isSixPlayerBoard) {
+                            val cx = boardSizePx / 2f
+                            val cy = boardSizePx / 2f
+                            val boardRadius = boardSizePx * 0.485f
+                            val hitRadius = boardRadius * 0.088f
+                            for (token in activePlayer.tokens) {
+                                if (selectableTokenIds.contains(token.id)) {
+                                    val center = getHexTokenCenter(token, cx, cy, boardRadius)
+                                    if ((tapOffset - center).getDistance() <= hitRadius) {
+                                        onTokenSelected(token.id)
+                                        break
+                                    }
+                                }
+                            }
+                        } else {
+                            val cellSize = boardSizePx / 15f
+                            for (token in activePlayer.tokens) {
+                                if (selectableTokenIds.contains(token.id)) {
+                                    val (row, col) = getTokenGridCoordinate(token)
+                                    val tokenCenter = Offset((col + 0.5f) * cellSize, (row + 0.5f) * cellSize)
+                                    if ((tapOffset - tokenCenter).getDistance() <= cellSize * 0.95f) {
+                                        onTokenSelected(token.id)
+                                        break
+                                    }
                                 }
                             }
                         }
                     }
                 }
         ) {
-            val boardSize = size.minDimension
-            val cellSize = boardSize / 15f
+            boardSizePx = size.width
 
-            // 1. Draw Background Grid & Board Outline
-            drawRect(color = Color(0xFF0F172A), size = Size(boardSize, boardSize))
+            if (isSixPlayerBoard) {
+                drawSixPlayerHexBoard(
+                    theme = theme,
+                    players = players,
+                    currentTurnPlayerColor = currentTurnPlayerColor,
+                    selectableTokenIds = selectableTokenIds,
+                    tokenSkinName = tokenSkinName,
+                    movePreviews = movePreviews,
+                    pulseScale = pulseScale,
+                    pulseAlpha = pulseAlpha
+                )
+            } else {
+                val cellSize = size.width / 15f
 
-            // 2. Draw 4 Corner Home Bases (6x6 cells each)
-            drawHomeBase(PlayerColor.GREEN, 0f, 0f, cellSize * 6)
-            drawHomeBase(PlayerColor.YELLOW, cellSize * 9, 0f, cellSize * 6)
-            drawHomeBase(PlayerColor.RED, 0f, cellSize * 9, cellSize * 6)
-            drawHomeBase(PlayerColor.BLUE, cellSize * 9, cellSize * 9, cellSize * 6)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(theme.boardSurfaceTop, theme.boardSurfaceBottom)
+                    ),
+                    size = size
+                )
 
-            // 3. Draw Track Cells (White/Dark tiles + Safe Spots + Colored Start cells)
-            drawTrackGrid(cellSize)
+                drawThemedHomeBase(0, 0, theme.redAccent, theme, cellSize)
+                drawThemedHomeBase(0, 9, theme.greenAccent, theme, cellSize)
+                drawThemedHomeBase(9, 9, theme.yellowAccent, theme, cellSize)
+                drawThemedHomeBase(9, 0, theme.blueAccent, theme, cellSize)
 
-            // 4. Draw Center Winning Triangle
-            drawCenterTriangle(cellSize)
+                drawThemedTrackGrid(cellSize, theme)
+                drawThemedCenterHome(cellSize, theme)
 
-            // 5. Draw Home Path Cells
-            drawHomePaths(cellSize)
+                // Player names inside the 4 corner yard borders matching reference positions & orientations
+                drawYardPlayerLabels(
+                    players = players,
+                    currentTurnPlayerColor = currentTurnPlayerColor,
+                    cellSize = cellSize,
+                    isClassicRef = theme.isReferenceClassic
+                )
 
-            // 6. Draw Player Tokens & Collect Tappable Bounds
-            val newLocations = mutableListOf<Triple<Int, Offset, Float>>()
+                if (movePreviews.isNotEmpty() && currentTurnPlayerColor != null) {
+                    movePreviews.values.forEach { preview ->
+                        val (tRow, tCol) = getPreviewGridCoordinate(currentTurnPlayerColor, preview)
+                        val targetCenter = Offset((tCol + 0.5f) * cellSize, (tRow + 0.5f) * cellSize)
+                        val ringColor = when {
+                            preview.willCapture -> Color(0xFFF43F5E)
+                            preview.willFinish -> Color(0xFFFBBF24)
+                            preview.willReachSafe -> Color(0xFF10B981)
+                            else -> theme.frameInnerBorder
+                        }
+                        drawCircle(
+                            color = ringColor.copy(alpha = 0.25f * pulseAlpha),
+                            radius = cellSize * 0.44f,
+                            center = targetCenter
+                        )
+                        drawCircle(
+                            color = ringColor.copy(alpha = pulseAlpha),
+                            radius = cellSize * 0.36f * (0.92f + 0.08f * pulseScale),
+                            center = targetCenter,
+                            style = Stroke(width = 2.8f)
+                        )
+                    }
+                }
 
-            for (player in players) {
-                val isPlayerTurn = (player.color == activePlayerColor)
-                for (token in player.tokens) {
-                    val isSelectable = isPlayerTurn && selectableTokenIds.contains(token.id)
-                    val tokenRadius = cellSize * 0.42f * (if (isSelectable) pulseScale else 1f)
+                val allTokens = players.flatMap { it.tokens }
+                val grouped = allTokens.groupBy { token ->
+                    getTokenGridCoordinate(token)
+                }
 
-                    val centerOffset = calculateTokenCenter(token, cellSize)
-                    drawLudoToken(token, centerOffset, tokenRadius, isSelectable)
+                grouped.forEach { (coord, cellTokens) ->
+                    val (row, col) = coord
+                    val baseCenter = Offset((col + 0.5f) * cellSize, (row + 0.5f) * cellSize)
+                    val count = cellTokens.size
 
-                    if (isSelectable) {
-                        newLocations.add(Triple(token.id, centerOffset, tokenRadius))
+                    cellTokens.forEachIndexed { idx, token ->
+                        val offsetDelta = if (count == 1) Offset.Zero else {
+                            val spread = cellSize * 0.16f
+                            when (idx % 4) {
+                                0 -> Offset(-spread, -spread)
+                                1 -> Offset(spread, -spread)
+                                2 -> Offset(-spread, spread)
+                                else -> Offset(spread, spread)
+                            }
+                        }
+
+                        val isSelectable = (token.color == currentTurnPlayerColor) && selectableTokenIds.contains(token.id)
+                        val tokenRadius = if (count > 1) {
+                            cellSize * 0.28f
+                        } else if (token.state == TokenState.IN_BASE) {
+                            cellSize * 0.44f
+                        } else {
+                            cellSize * 0.39f
+                        }
+
+                        drawBoardTokenPiece(
+                            center = baseCenter + offsetDelta,
+                            radius = tokenRadius,
+                            token = token,
+                            theme = theme,
+                            tokenSkinName = tokenSkinName,
+                            isSelectable = isSelectable,
+                            pulseScale = pulseScale,
+                            pulseAlpha = pulseAlpha
+                        )
                     }
                 }
             }
-
-            tokenLocations = newLocations
         }
     }
 }
 
-private fun DrawScope.drawHomeBase(color: PlayerColor, left: Float, top: Float, size: Float) {
-    val yardColor = when (color) {
-        PlayerColor.RED -> LudoRed
-        PlayerColor.GREEN -> LudoGreen
-        PlayerColor.YELLOW -> LudoYellow
-        PlayerColor.BLUE -> LudoBlue
-    }
-
-    // Outer colored square
-    drawRoundRect(
-        color = yardColor,
-        topLeft = Offset(left, top),
-        size = Size(size, size),
-        cornerRadius = CornerRadius(14f, 14f)
+private fun DrawScope.drawYardPlayerLabels(
+    players: List<Player>,
+    currentTurnPlayerColor: PlayerColor?,
+    cellSize: Float,
+    isClassicRef: Boolean
+) {
+    val labelSlots = listOf(
+        // Bottom-Left Blue: upright along bottom margin
+        Triple(PlayerColor.BLUE, Offset(3f * cellSize, 14.48f * cellSize), 0f),
+        // Top-Left Red: rotated +90 deg along left vertical margin
+        Triple(PlayerColor.RED, Offset(0.52f * cellSize, 3f * cellSize), 90f),
+        // Top-Right Green: rotated 180 deg along top margin
+        Triple(PlayerColor.GREEN, Offset(12f * cellSize, 0.52f * cellSize), 180f),
+        // Bottom-Right Yellow: rotated -90 deg along right vertical margin
+        Triple(PlayerColor.YELLOW, Offset(14.48f * cellSize, 12f * cellSize), -90f)
     )
 
-    // Inner dark circle yard
-    val innerSize = size * 0.72f
-    val innerOffset = Offset(left + (size - innerSize) / 2f, top + (size - innerSize) / 2f)
-    drawRoundRect(
-        color = Color(0xFF0F172A),
-        topLeft = innerOffset,
-        size = Size(innerSize, innerSize),
-        cornerRadius = CornerRadius(14f, 14f)
-    )
+    val textSizePx = cellSize * 0.52f
+    val maxLabelWidth = cellSize * 4.4f
 
-    // 4 Token Seat Circles
-    val slotRadius = size * 0.12f
-    val slotOffsets = listOf(
-        Offset(innerOffset.x + innerSize * 0.28f, innerOffset.y + innerSize * 0.28f),
-        Offset(innerOffset.x + innerSize * 0.72f, innerOffset.y + innerSize * 0.28f),
-        Offset(innerOffset.x + innerSize * 0.28f, innerOffset.y + innerSize * 0.72f),
-        Offset(innerOffset.x + innerSize * 0.72f, innerOffset.y + innerSize * 0.72f)
-    )
-
-    for (slot in slotOffsets) {
-        drawCircle(color = yardColor.copy(alpha = 0.25f), radius = slotRadius, center = slot)
-        drawCircle(color = yardColor, radius = slotRadius, center = slot, style = Stroke(width = 2f))
+    val strokePaint = Paint().apply {
+        isAntiAlias = true
+        textAlign = Paint.Align.CENTER
+        textSize = textSizePx
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        style = Paint.Style.STROKE
+        strokeWidth = (cellSize * 0.12f).coerceAtLeast(3f)
+        strokeJoin = Paint.Join.ROUND
+        color = android.graphics.Color.argb(225, 10, 15, 28)
     }
-}
 
-private fun DrawScope.drawTrackGrid(cellSize: Float) {
-    // Draw all 52 track cells
-    BoardGridCoordinates.TRACK_CELLS.forEachIndexed { index, (col, row) ->
-        val x = col * cellSize
-        val y = row * cellSize
-
-        val isSafe = GameState.SAFE_SPOTS.contains(index)
-        val startColor = when (index) {
-            0 -> LudoRed
-            13 -> LudoGreen
-            26 -> LudoYellow
-            39 -> LudoBlue
-            else -> null
-        }
-
-        // Cell background
-        val bg = startColor?.copy(alpha = 0.85f) ?: if (isSafe) Color(0xFF1E293B) else Color(0xFF0F172A)
-        drawRect(color = bg, topLeft = Offset(x, y), size = Size(cellSize, cellSize))
-        drawRect(color = Color(0xFF334155), topLeft = Offset(x, y), size = Size(cellSize, cellSize), style = Stroke(width = 1f))
-
-        // Draw Safe Star / Arrow
-        if (isSafe) {
-            drawStar(Offset(x + cellSize / 2f, y + cellSize / 2f), cellSize * 0.28f, CoinGold)
-        }
+    val fillPaint = Paint().apply {
+        isAntiAlias = true
+        textAlign = Paint.Align.CENTER
+        textSize = textSizePx
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        style = Paint.Style.FILL
     }
-}
 
-private fun DrawScope.drawHomePaths(cellSize: Float) {
-    BoardGridCoordinates.HOME_PATHS.forEach { (color, paths) ->
-        val c = when (color) {
-            PlayerColor.RED -> LudoRed
-            PlayerColor.GREEN -> LudoGreen
-            PlayerColor.YELLOW -> LudoYellow
-            PlayerColor.BLUE -> LudoBlue
+    labelSlots.forEach { (color, pivot, degrees) ->
+        val player = players.firstOrNull { it.color == color } ?: return@forEach
+        var label = player.name.trim()
+        if (label.isEmpty()) label = color.title
+        while (label.length > 3 && fillPaint.measureText(label) > maxLabelWidth) {
+            label = label.dropLast(2) + "…"
         }
-        for ((col, row) in paths) {
-            val x = col * cellSize
-            val y = row * cellSize
-            drawRect(color = c, topLeft = Offset(x, y), size = Size(cellSize, cellSize))
-            drawRect(color = Color(0xFF1E0E38), topLeft = Offset(x, y), size = Size(cellSize, cellSize), style = Stroke(width = 1.2f))
+
+        val isTurn = currentTurnPlayerColor == color
+        fillPaint.color = if (isTurn && !isClassicRef) {
+            android.graphics.Color.rgb(254, 240, 138)
+        } else {
+            android.graphics.Color.WHITE
+        }
+
+        val fm = fillPaint.fontMetrics
+        val baselineOffset = -(fm.ascent + fm.descent) / 2f
+
+        withTransform({
+            rotate(degrees = degrees, pivot = pivot)
+        }) {
+            drawContext.canvas.nativeCanvas.drawText(label, pivot.x, pivot.y + baselineOffset, strokePaint)
+            drawContext.canvas.nativeCanvas.drawText(label, pivot.x, pivot.y + baselineOffset, fillPaint)
         }
     }
 }
 
-private fun DrawScope.drawCenterTriangle(cellSize: Float) {
-    val centerLeft = 6 * cellSize
-    val centerTop = 6 * cellSize
-    val centerRight = 9 * cellSize
-    val centerBottom = 9 * cellSize
-    val midX = 7.5f * cellSize
-    val midY = 7.5f * cellSize
-
-    // Green (Left)
-    drawPath(Path().apply {
-        moveTo(centerLeft, centerTop)
-        lineTo(midX, midY)
-        lineTo(centerLeft, centerBottom)
-        close()
-    }, LudoGreen)
-
-    // Yellow (Top)
-    drawPath(Path().apply {
-        moveTo(centerLeft, centerTop)
-        lineTo(centerRight, centerTop)
-        lineTo(midX, midY)
-        close()
-    }, LudoYellow)
-
-    // Blue (Right)
-    drawPath(Path().apply {
-        moveTo(centerRight, centerTop)
-        lineTo(centerRight, centerBottom)
-        lineTo(midX, midY)
-        close()
-    }, LudoBlue)
-
-    // Red (Bottom)
-    drawPath(Path().apply {
-        moveTo(centerLeft, centerBottom)
-        lineTo(centerRight, centerBottom)
-        lineTo(midX, midY)
-        close()
-    }, LudoRed)
-
-    // Golden Trophy Star in center
-    drawCircle(color = Color(0xFF160A2C), radius = cellSize * 0.65f, center = Offset(midX, midY))
-    drawStar(Offset(midX, midY), cellSize * 0.45f, PrimaryGold)
-}
-
-private fun DrawScope.drawLudoToken(
-    token: Token,
+/**
+ * Shared 3D glossy star puck used on the board AND inside the corner player docks.
+ */
+internal fun DrawScope.drawGlossyStarTokenPuck(
     center: Offset,
     radius: Float,
-    isSelectable: Boolean
+    baseColor: Color,
+    outerRimColor: Color = Color(0xFFF1F5F9),
+    withShadow: Boolean = true
 ) {
-    val tokenColor = when (token.color) {
-        PlayerColor.RED -> LudoRed
-        PlayerColor.GREEN -> LudoGreen
-        PlayerColor.YELLOW -> LudoYellow
-        PlayerColor.BLUE -> LudoBlue
-    }
+    val lightColor = baseColor.copy(
+        red = (baseColor.red + 0.28f).coerceAtMost(1f),
+        green = (baseColor.green + 0.28f).coerceAtMost(1f),
+        blue = (baseColor.blue + 0.28f).coerceAtMost(1f)
+    )
+    val deepColor = baseColor.copy(
+        red = (baseColor.red * 0.68f).coerceIn(0f, 1f),
+        green = (baseColor.green * 0.68f).coerceIn(0f, 1f),
+        blue = (baseColor.blue * 0.68f).coerceIn(0f, 1f)
+    )
 
-    if (isSelectable) {
-        // Glowing halo ring
+    if (withShadow) {
         drawCircle(
-            color = PrimaryGold.copy(alpha = 0.5f),
-            radius = radius * 1.45f,
-            center = center
-        )
-        drawCircle(
-            color = Color.White,
-            radius = radius * 1.25f,
-            center = center,
-            style = Stroke(width = 3.5f)
+            color = Color.Black.copy(alpha = 0.42f),
+            radius = radius * 1.03f,
+            center = Offset(center.x, center.y + radius * 0.16f)
         )
     }
 
-    // Outer rim
+    // Crisp outer specular rim
     drawCircle(
-        color = Color(0xFF0F051D),
+        brush = Brush.verticalGradient(
+            listOf(Color.White, outerRimColor, Color(0xFF94A3B8))
+        ),
         radius = radius,
         center = center
     )
 
-    // Main 3D token gradient
+    // Colored 3D puck dome
     drawCircle(
         brush = Brush.radialGradient(
-            colors = listOf(Color.White.copy(alpha = 0.7f), tokenColor, tokenColor.copy(alpha = 0.9f)),
-            center = Offset(center.x - radius * 0.3f, center.y - radius * 0.3f),
-            radius = radius * 1.2f
+            colors = listOf(lightColor, baseColor, deepColor),
+            center = Offset(center.x - radius * 0.26f, center.y - radius * 0.28f),
+            radius = radius * 1.28f
         ),
-        radius = radius * 0.88f,
+        radius = radius * 0.87f,
         center = center
     )
 
-    // Center jewel core
+    // White inner bevel ring (signature Ludo King star token ring)
     drawCircle(
-        color = Color.White,
-        radius = radius * 0.32f,
+        color = Color.White.copy(alpha = 0.92f),
+        radius = radius * 0.68f,
+        center = center,
+        style = Stroke(width = (radius * 0.14f).coerceAtLeast(1.8f))
+    )
+
+    // Inner colored medallion disc
+    drawCircle(
+        brush = Brush.verticalGradient(
+            listOf(baseColor, deepColor)
+        ),
+        radius = radius * 0.61f,
         center = center
+    )
+
+    // Crisp white 5-point star emblem
+    drawFivePointStar(
+        center = center,
+        radius = radius * 0.47f,
+        color = Color.White
     )
 }
 
-private fun calculateTokenCenter(token: Token, cellSize: Float): Offset {
-    return when (token.state) {
-        TokenState.IN_BASE -> {
-            val baseCoords = BoardGridCoordinates.BASE_POSITIONS[token.color] ?: emptyList()
-            val (col, row) = baseCoords.getOrElse(token.tokenIndex) { Pair(1.8f, 1.8f) }
-            Offset(col * cellSize, row * cellSize)
+internal fun DrawScope.drawBoardTokenPiece(
+    center: Offset,
+    radius: Float,
+    token: Token,
+    theme: LudoBoardTheme,
+    tokenSkinName: String,
+    isSelectable: Boolean,
+    pulseScale: Float,
+    pulseAlpha: Float
+) {
+    val baseColor = theme.colorFor(token.color)
+
+    if (token.isShielded) {
+        drawCircle(
+            color = Color(0xFF38BDF8).copy(alpha = 0.25f),
+            radius = radius * 1.48f,
+            center = center
+        )
+        drawCircle(
+            color = Color(0xFF38BDF8),
+            radius = radius * 1.38f,
+            center = center,
+            style = Stroke(width = 3f)
+        )
+    }
+
+    if (isSelectable) {
+        drawCircle(
+            color = Color.White.copy(alpha = pulseAlpha),
+            radius = radius * pulseScale * 1.24f,
+            center = center,
+            style = Stroke(width = 3.2f)
+        )
+    }
+
+    when {
+        tokenSkinName.contains("Shadow", ignoreCase = true) ||
+            tokenSkinName.contains("Tornado", ignoreCase = true) -> {
+            drawShadowTornadoToken(
+                center = center,
+                radius = radius * 1.04f,
+                baseColor = baseColor,
+                withShadow = true
+            )
         }
-        TokenState.ON_TRACK -> {
-            val trackIdx = token.trackPosition
-            val (col, row) = BoardGridCoordinates.TRACK_CELLS.getOrElse(trackIdx) { Pair(7, 7) }
-            // Slight offset for stacked tokens if needed
-            val jitter = ((token.tokenIndex % 2) - 0.5f) * (cellSize * 0.15f)
-            Offset((col + 0.5f) * cellSize + jitter, (row + 0.5f) * cellSize + jitter)
+        tokenSkinName.contains("Cosmic", ignoreCase = true) -> {
+            drawGlossyStarTokenPuck(
+                center = center,
+                radius = radius,
+                baseColor = baseColor,
+                outerRimColor = Color(0xFF38BDF8)
+            )
+            drawCircle(Color.White.copy(alpha = 0.85f), radius = radius * 0.34f, center = center, style = Stroke(2f))
         }
-        TokenState.IN_HOME_PATH -> {
-            val paths = BoardGridCoordinates.HOME_PATHS[token.color] ?: emptyList()
-            val step = token.homePathStep.coerceIn(0, 4)
-            val (col, row) = paths.getOrElse(step) { Pair(7, 7) }
-            Offset((col + 0.5f) * cellSize, (row + 0.5f) * cellSize)
-        }
-        TokenState.FINISHED -> {
-            // Reached center home
-            val midX = 7.5f * cellSize
-            val midY = 7.5f * cellSize
-            val angle = when (token.color) {
-                PlayerColor.GREEN -> Math.PI
-                PlayerColor.YELLOW -> -Math.PI / 2
-                PlayerColor.BLUE -> 0.0
-                PlayerColor.RED -> Math.PI / 2
+        tokenSkinName.contains("Knight", ignoreCase = true) -> {
+            drawGlossyStarTokenPuck(
+                center = center,
+                radius = radius,
+                baseColor = baseColor,
+                outerRimColor = Color(0xFFE2E8F0)
+            )
+            val shield = Path().apply {
+                moveTo(center.x - radius * 0.32f, center.y - radius * 0.28f)
+                lineTo(center.x + radius * 0.32f, center.y - radius * 0.28f)
+                lineTo(center.x + radius * 0.28f, center.y + radius * 0.12f)
+                lineTo(center.x, center.y + radius * 0.38f)
+                lineTo(center.x - radius * 0.28f, center.y + radius * 0.12f)
+                close()
             }
-            Offset(
-                (midX + cos(angle) * cellSize * 0.7f).toFloat(),
-                (midY + sin(angle) * cellSize * 0.7f).toFloat()
+            drawPath(shield, Color.White.copy(alpha = 0.9f))
+        }
+        else -> {
+            val rim = if (theme.isReferenceClassic) Color(0xFFF8FAFC) else Color(0xFFFEF08A)
+            drawGlossyStarTokenPuck(
+                center = center,
+                radius = radius,
+                baseColor = baseColor,
+                outerRimColor = rim
             )
         }
     }
 }
 
-private fun DrawScope.drawStar(center: Offset, radius: Float, color: Color) {
-    val path = Path()
-    val spikes = 5
-    val step = PI / spikes
+/**
+ * Premium Shadow Tornado / Ninja Umbrella Top token inspired by the user's reference artwork:
+ * fluted conical bamboo hat + glowing eyes in dark hood + spiraling metallic tornado tail.
+ */
+internal fun DrawScope.drawShadowTornadoToken(
+    center: Offset,
+    radius: Float,
+    baseColor: Color,
+    withShadow: Boolean = true
+) {
+    val cx = center.x
+    val cy = center.y
 
-    for (i in 0 until 2 * spikes) {
-        val r = if (i % 2 == 0) radius else radius * 0.48f
-        val angle = i * step - PI / 2
-        val x = (center.x + cos(angle) * r).toFloat()
-        val y = (center.y + sin(angle) * r).toFloat()
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    val highlightColor = baseColor.copy(
+        red = (baseColor.red + 0.42f).coerceAtMost(1f),
+        green = (baseColor.green + 0.42f).coerceAtMost(1f),
+        blue = (baseColor.blue + 0.48f).coerceAtMost(1f)
+    )
+    val midBrightColor = baseColor.copy(
+        red = (baseColor.red + 0.20f).coerceAtMost(1f),
+        green = (baseColor.green + 0.20f).coerceAtMost(1f),
+        blue = (baseColor.blue + 0.25f).coerceAtMost(1f)
+    )
+    val deepShadow = baseColor.copy(
+        red = (baseColor.red * 0.40f).coerceIn(0f, 1f),
+        green = (baseColor.green * 0.40f).coerceIn(0f, 1f),
+        blue = (baseColor.blue * 0.45f).coerceIn(0f, 1f)
+    )
+    val outlineDark = Color(0xFF060913)
+    val outlineStroke = (radius * 0.085f).coerceAtLeast(1.2f)
+
+    // 1. Subtle ground drop shadow under the spinning tip
+    if (withShadow) {
+        drawOval(
+            color = Color.Black.copy(alpha = 0.35f),
+            topLeft = Offset(cx - radius * 0.45f, cy + radius * 0.92f),
+            size = Size(radius * 0.90f, radius * 0.24f)
+        )
     }
-    path.close()
-    drawPath(path, color)
+
+    // 2. Spiral Tornado Conical Body (from hood bottom down to sharp tip)
+    val coneTopY = cy - radius * 0.22f
+    val coneTipY = cy + radius * 1.06f
+    val coneHeight = coneTipY - coneTopY
+    val coneTopHalfW = radius * 0.62f
+
+    // Dark backing silhouette for crisp outer border
+    val fullCone = Path().apply {
+        moveTo(cx - coneTopHalfW, coneTopY)
+        lineTo(cx + coneTopHalfW, coneTopY)
+        quadraticTo(cx + coneTopHalfW * 0.45f, cy + radius * 0.56f, cx, coneTipY)
+        quadraticTo(cx - coneTopHalfW * 0.45f, cy + radius * 0.56f, cx - coneTopHalfW, coneTopY)
+        close()
+    }
+    drawPath(fullCone, color = outlineDark)
+
+    // 5 diagonal spiral tornado coils layered from bottom tip up to hood
+    val tiers = 5
+    for (i in (tiers - 1) downTo 0) {
+        val tTop = i / tiers.toFloat()
+        val tBot = (i + 1) / tiers.toFloat()
+
+        val yLTop = coneTopY + coneHeight * (tTop * 0.88f)
+        val yRTop = coneTopY + coneHeight * ((tTop + 0.14f).coerceAtMost(1f) * 0.92f)
+        val yLBot = coneTopY + coneHeight * (tBot * 0.92f)
+        val yRBot = coneTopY + coneHeight * ((tBot + 0.14f).coerceAtMost(1f) * 0.96f)
+
+        val wTop = coneTopHalfW * (1f - tTop * 0.88f)
+        val wBot = coneTopHalfW * (1f - tBot * 0.96f)
+
+        val coilPath = Path().apply {
+            moveTo(cx - wTop, yLTop)
+            quadraticTo(cx, yLTop + radius * 0.08f, cx + wTop, yRTop)
+            if (i == tiers - 1) {
+                lineTo(cx, coneTipY)
+            } else {
+                lineTo(cx + wBot, yRBot)
+                quadraticTo(cx, yLBot + radius * 0.10f, cx - wBot, yLBot)
+            }
+            close()
+        }
+
+        drawPath(
+            path = coilPath,
+            brush = Brush.horizontalGradient(
+                colors = listOf(midBrightColor, highlightColor, baseColor, deepShadow),
+                startX = cx - wTop.coerceAtLeast(4f),
+                endX = cx + wTop.coerceAtLeast(4f)
+            )
+        )
+        drawPath(
+            path = coilPath,
+            color = outlineDark,
+            style = Stroke(width = outlineStroke * 0.82f)
+        )
+    }
+
+    // 3. Dark Shadow Hood & Fierce Glowing White Eyes
+    val hoodTop = cy - radius * 0.34f
+    val hoodH = radius * 0.34f
+    val hoodW = radius * 1.18f
+    drawOval(
+        color = Color(0xFF05070E),
+        topLeft = Offset(cx - hoodW / 2f, hoodTop),
+        size = Size(hoodW, hoodH)
+    )
+
+    // Left slanted eye
+    val leftEye = Path().apply {
+        moveTo(cx - radius * 0.36f, cy - radius * 0.21f)
+        quadraticTo(cx - radius * 0.20f, cy - radius * 0.19f, cx - radius * 0.11f, cy - radius * 0.11f)
+        quadraticTo(cx - radius * 0.26f, cy - radius * 0.08f, cx - radius * 0.36f, cy - radius * 0.21f)
+        close()
+    }
+    // Right slanted eye
+    val rightEye = Path().apply {
+        moveTo(cx + radius * 0.36f, cy - radius * 0.21f)
+        quadraticTo(cx + radius * 0.20f, cy - radius * 0.19f, cx + radius * 0.11f, cy - radius * 0.11f)
+        quadraticTo(cx + radius * 0.26f, cy - radius * 0.08f, cx + radius * 0.36f, cy - radius * 0.21f)
+        close()
+    }
+    drawPath(leftEye, color = Color.White)
+    drawPath(rightEye, color = Color.White)
+
+    // 4. Conical Fluted Umbrella / Ninja Hat
+    val apex = Offset(cx, cy - radius * 0.94f)
+    val brimY = cy - radius * 0.20f
+    val hatHalfW = radius * 1.04f
+    val scallops = 6
+
+    val hatPath = Path().apply {
+        moveTo(apex.x, apex.y)
+        lineTo(cx - hatHalfW, brimY)
+        val stepW = (hatHalfW * 2f) / scallops
+        for (s in 0 until scallops) {
+            val sx = (cx - hatHalfW) + s * stepW
+            val ex = sx + stepW
+            val midX = (sx + ex) / 2f
+            quadraticTo(midX, brimY + radius * 0.07f, ex, brimY)
+        }
+        close()
+    }
+
+    drawPath(
+        path = hatPath,
+        brush = Brush.horizontalGradient(
+            colors = listOf(midBrightColor, highlightColor, baseColor, deepShadow),
+            startX = cx - hatHalfW,
+            endX = cx + hatHalfW
+        )
+    )
+
+    // Radiating umbrella pleats from apex to brim
+    val ribStep = (hatHalfW * 2f) / scallops
+    for (s in 1 until scallops) {
+        val bx = (cx - hatHalfW) + s * ribStep
+        val isLeftLit = s <= scallops / 2
+        drawLine(
+            color = if (isLeftLit) highlightColor.copy(alpha = 0.78f) else deepShadow.copy(alpha = 0.9f),
+            start = apex,
+            end = Offset(bx, brimY + radius * 0.01f),
+            strokeWidth = (radius * 0.055f).coerceAtLeast(1f)
+        )
+    }
+
+    drawPath(
+        path = hatPath,
+        color = outlineDark,
+        style = Stroke(width = outlineStroke)
+    )
+
+    // 5. Top Finial Sphere
+    val finialCenter = Offset(cx, apex.y - radius * 0.04f)
+    val finialR = radius * 0.125f
+    drawCircle(color = outlineDark, radius = finialR + outlineStroke * 0.6f, center = finialCenter)
+    drawCircle(
+        brush = Brush.radialGradient(
+            listOf(highlightColor, baseColor, deepShadow),
+            center = Offset(finialCenter.x - finialR * 0.3f, finialCenter.y - finialR * 0.3f),
+            radius = finialR * 1.3f
+        ),
+        radius = finialR,
+        center = finialCenter
+    )
+}
+
+private fun getPreviewGridCoordinate(color: PlayerColor, preview: MovePreviewInfo): Pair<Float, Float> {
+    return when (preview.targetState) {
+        TokenState.ON_TRACK -> {
+            val pos = preview.targetTrackPos.coerceIn(0, 51)
+            val (r, c) = TRACK_COORDS[pos]
+            r.toFloat() to c.toFloat()
+        }
+        TokenState.IN_HOME_PATH -> {
+            val step = (preview.targetStep - 52).coerceIn(0, 4)
+            val (r, c) = getHomePathCoord(color, step)
+            r.toFloat() to c.toFloat()
+        }
+        TokenState.FINISHED, TokenState.IN_BASE -> 7f to 7f
+    }
+}
+
+private fun DrawScope.drawThemedHomeBase(
+    startRow: Int,
+    startCol: Int,
+    accentColor: Color,
+    theme: LudoBoardTheme,
+    cellSize: Float
+) {
+    val topLeft = Offset(startCol * cellSize, startRow * cellSize)
+    val yardSize = cellSize * 6f
+
+    if (theme.isReferenceClassic) {
+        drawRect(
+            color = accentColor,
+            topLeft = topLeft,
+            size = Size(yardSize, yardSize)
+        )
+        drawRect(
+            color = theme.trackGridLineColor,
+            topLeft = topLeft,
+            size = Size(yardSize, yardSize),
+            style = Stroke(width = 1.1f)
+        )
+
+        val innerPadding = cellSize * 1.05f
+        val innerTopLeft = Offset(topLeft.x + innerPadding, topLeft.y + innerPadding)
+        val innerSize = yardSize - innerPadding * 2f
+
+        drawRect(
+            color = theme.yardInnerColor,
+            topLeft = innerTopLeft,
+            size = Size(innerSize, innerSize)
+        )
+        drawRect(
+            color = Color(0xFF475569).copy(alpha = 0.65f),
+            topLeft = innerTopLeft,
+            size = Size(innerSize, innerSize),
+            style = Stroke(width = 1.2f)
+        )
+
+        val slotOffsets = listOf(
+            Offset(0.27f, 0.27f),
+            Offset(0.73f, 0.27f),
+            Offset(0.27f, 0.73f),
+            Offset(0.73f, 0.73f)
+        )
+        slotOffsets.forEach { rel ->
+            val slotCenter = Offset(
+                innerTopLeft.x + innerSize * rel.x,
+                innerTopLeft.y + innerSize * rel.y
+            )
+            drawCircle(
+                color = accentColor.copy(alpha = 0.14f),
+                radius = cellSize * 0.48f,
+                center = slotCenter
+            )
+            drawCircle(
+                color = accentColor.copy(alpha = 0.50f),
+                radius = cellSize * 0.48f,
+                center = slotCenter,
+                style = Stroke(width = 1.5f)
+            )
+        }
+    } else {
+        drawRect(
+            brush = Brush.linearGradient(
+                listOf(accentColor, accentColor.copy(alpha = 0.78f)),
+                start = topLeft,
+                end = Offset(topLeft.x + yardSize, topLeft.y + yardSize)
+            ),
+            topLeft = topLeft,
+            size = Size(yardSize, yardSize)
+        )
+
+        drawThemeYardPattern(theme, topLeft, yardSize, Color.White)
+
+        val innerPadding = cellSize * 1.05f
+        val innerTopLeft = Offset(topLeft.x + innerPadding, topLeft.y + innerPadding)
+        val innerSize = yardSize - innerPadding * 2f
+
+        drawRoundRect(
+            color = theme.yardInnerColor,
+            topLeft = innerTopLeft,
+            size = Size(innerSize, innerSize),
+            cornerRadius = CornerRadius(cellSize * 0.40f, cellSize * 0.40f)
+        )
+        drawRoundRect(
+            color = accentColor.copy(alpha = 0.55f),
+            topLeft = innerTopLeft,
+            size = Size(innerSize, innerSize),
+            cornerRadius = CornerRadius(cellSize * 0.40f, cellSize * 0.40f),
+            style = Stroke(width = 2.5f)
+        )
+
+        drawThemeYardPattern(theme, innerTopLeft, innerSize, accentColor)
+
+        val slotOffsets = listOf(
+            Offset(0.27f, 0.27f),
+            Offset(0.73f, 0.27f),
+            Offset(0.27f, 0.73f),
+            Offset(0.73f, 0.73f)
+        )
+        slotOffsets.forEach { rel ->
+            val slotCenter = Offset(
+                innerTopLeft.x + innerSize * rel.x,
+                innerTopLeft.y + innerSize * rel.y
+            )
+            drawCircle(color = accentColor.copy(alpha = 0.20f), radius = cellSize * 0.48f, center = slotCenter)
+            drawCircle(color = accentColor.copy(alpha = 0.65f), radius = cellSize * 0.48f, center = slotCenter, style = Stroke(width = 2.2f))
+        }
+    }
+}
+
+private fun DrawScope.drawThemedTrackGrid(cellSize: Float, theme: LudoBoardTheme) {
+    for (r in 0..14) {
+        for (c in 0..14) {
+            val inTopLeft = r < 6 && c < 6
+            val inTopRight = r < 6 && c > 8
+            val inBottomLeft = r > 8 && c < 6
+            val inBottomRight = r > 8 && c > 8
+            val inCenter = r in 6..8 && c in 6..8
+
+            if (inTopLeft || inTopRight || inBottomLeft || inBottomRight || inCenter) continue
+
+            val topLeft = Offset(c * cellSize, r * cellSize)
+            val isAlt = (r + c) % 2 == 0
+            var bgColor = if (isAlt) theme.trackTileColor else theme.trackTileAltColor
+            var isSafeSpot = false
+            var isStartTile = false
+
+            when {
+                r == 6 && c == 1 -> { bgColor = theme.redAccent; isStartTile = true }
+                r == 1 && c == 8 -> { bgColor = theme.greenAccent; isStartTile = true }
+                r == 8 && c == 13 -> { bgColor = theme.yellowAccent; isStartTile = true }
+                r == 13 && c == 6 -> { bgColor = theme.blueAccent; isStartTile = true }
+
+                r == 7 && c in 1..5 -> bgColor = if (theme.isReferenceClassic) theme.redAccent else theme.redAccent.copy(alpha = 0.85f)
+                c == 7 && r in 1..5 -> bgColor = if (theme.isReferenceClassic) theme.greenAccent else theme.greenAccent.copy(alpha = 0.85f)
+                r == 7 && c in 9..13 -> bgColor = if (theme.isReferenceClassic) theme.yellowAccent else theme.yellowAccent.copy(alpha = 0.85f)
+                c == 7 && r in 9..13 -> bgColor = if (theme.isReferenceClassic) theme.blueAccent else theme.blueAccent.copy(alpha = 0.85f)
+
+                (r == 2 && c == 6) || (r == 6 && c == 12) || (r == 12 && c == 8) || (r == 8 && c == 2) -> {
+                    bgColor = theme.safeSpotBgColor
+                    isSafeSpot = true
+                }
+            }
+
+            drawRect(color = bgColor, topLeft = topLeft, size = Size(cellSize, cellSize))
+            drawRect(color = theme.trackGridLineColor, topLeft = topLeft, size = Size(cellSize, cellSize), style = Stroke(width = 1.1f))
+
+            val cellCenter = Offset(topLeft.x + cellSize / 2f, topLeft.y + cellSize / 2f)
+
+            // Outer middle entry arrows pointing into each home path
+            when {
+                r == 7 && c == 0 -> drawTrackEntryArrow(cellCenter, cellSize * 0.28f, 0f, theme.redAccent)
+                r == 0 && c == 7 -> drawTrackEntryArrow(cellCenter, cellSize * 0.28f, 90f, theme.greenAccent)
+                r == 7 && c == 14 -> drawTrackEntryArrow(cellCenter, cellSize * 0.28f, 180f, theme.yellowAccent)
+                r == 14 && c == 7 -> drawTrackEntryArrow(cellCenter, cellSize * 0.28f, 270f, theme.blueAccent)
+            }
+
+            if (isSafeSpot) {
+                if (theme.isReferenceClassic) {
+                    drawOutlinedFivePointStar(
+                        center = cellCenter,
+                        radius = cellSize * 0.36f,
+                        strokeColor = Color(0xFF475569),
+                        strokeWidth = (cellSize * 0.055f).coerceAtLeast(1.8f)
+                    )
+                } else {
+                    drawSafeSpotEmblem(
+                        style = theme.safeSpotStyle,
+                        center = cellCenter,
+                        radius = cellSize * 0.30f,
+                        color = theme.safeSpotTint
+                    )
+                }
+            } else if (isStartTile && !theme.isReferenceClassic) {
+                drawSafeSpotEmblem(
+                    style = theme.safeSpotStyle,
+                    center = cellCenter,
+                    radius = cellSize * 0.30f,
+                    color = Color.White.copy(alpha = 0.9f)
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawThemedCenterHome(cellSize: Float, theme: LudoBoardTheme) {
+    val startX = 6f * cellSize
+    val startY = 6f * cellSize
+    val homeSize = 3f * cellSize
+    val center = Offset(startX + homeSize / 2f, startY + homeSize / 2f)
+
+    drawRect(color = theme.centerBgColor, topLeft = Offset(startX, startY), size = Size(homeSize, homeSize))
+
+    val triangles = listOf(
+        Pair(theme.redAccent, listOf(Offset(startX, startY), Offset(startX, startY + homeSize), center)),
+        Pair(theme.greenAccent, listOf(Offset(startX, startY), Offset(startX + homeSize, startY), center)),
+        Pair(theme.yellowAccent, listOf(Offset(startX + homeSize, startY), Offset(startX + homeSize, startY + homeSize), center)),
+        Pair(theme.blueAccent, listOf(Offset(startX, startY + homeSize), Offset(startX + homeSize, startY + homeSize), center))
+    )
+
+    triangles.forEach { (col, pts) ->
+        val path = Path().apply {
+            moveTo(pts[0].x, pts[0].y)
+            lineTo(pts[1].x, pts[1].y)
+            lineTo(pts[2].x, pts[2].y)
+            close()
+        }
+        drawPath(path = path, color = if (theme.isReferenceClassic) col else col.copy(alpha = 0.88f))
+        drawPath(
+            path = path,
+            color = if (theme.isReferenceClassic) Color(0xFF475569) else theme.frameInnerBorder.copy(alpha = 0.5f),
+            style = Stroke(width = 1.4f)
+        )
+    }
+
+    if (!theme.isReferenceClassic) {
+        drawCircle(color = theme.centerBgColor, radius = cellSize * 0.44f, center = center)
+        drawCircle(color = theme.centerAccentColor, radius = cellSize * 0.44f, center = center, style = Stroke(width = 2.5f))
+        drawSafeSpotEmblem(
+            style = SafeSpotStyle.CROWN,
+            center = center,
+            radius = cellSize * 0.25f,
+            color = theme.centerAccentColor
+        )
+    }
+}
+
+private fun getTokenGridCoordinate(token: Token): Pair<Float, Float> {
+    return when (token.state) {
+        TokenState.IN_BASE -> {
+            val baseRow = when (token.color) {
+                PlayerColor.RED, PlayerColor.GREEN -> 0f
+                else -> 9f
+            }
+            val baseCol = when (token.color) {
+                PlayerColor.RED, PlayerColor.BLUE -> 0f
+                else -> 9f
+            }
+            // Centered within innerPadding=1.05, innerSize=3.90, slots at 0.27 & 0.73 -> 2.103 & 3.897 (-0.5f grid center offset)
+            when (token.tokenIndex) {
+                0 -> Pair(baseRow + 1.603f, baseCol + 1.603f)
+                1 -> Pair(baseRow + 1.603f, baseCol + 3.397f)
+                2 -> Pair(baseRow + 3.397f, baseCol + 1.603f)
+                else -> Pair(baseRow + 3.397f, baseCol + 3.397f)
+            }
+        }
+        TokenState.ON_TRACK -> {
+            val pos = token.trackPosition.coerceIn(0, 51)
+            val (r, c) = TRACK_COORDS[pos]
+            Pair(r.toFloat(), c.toFloat())
+        }
+        TokenState.IN_HOME_PATH -> {
+            val step = token.homePathStep.coerceIn(0, 4)
+            val (r, c) = getHomePathCoord(token.color, step)
+            Pair(r.toFloat(), c.toFloat())
+        }
+        TokenState.FINISHED -> {
+            when (token.color) {
+                PlayerColor.RED -> Pair(7f, 6.45f)
+                PlayerColor.GREEN -> Pair(6.45f, 7f)
+                PlayerColor.YELLOW -> Pair(7f, 7.55f)
+                else -> Pair(7.55f, 7f)
+            }
+        }
+    }
+}
+
+private val TRACK_COORDS = listOf(
+    Pair(6, 1), Pair(6, 2), Pair(6, 3), Pair(6, 4), Pair(6, 5),
+    Pair(5, 6), Pair(4, 6), Pair(3, 6), Pair(2, 6), Pair(1, 6), Pair(0, 6),
+    Pair(0, 7),
+    Pair(0, 8), Pair(1, 8), Pair(2, 8), Pair(3, 8), Pair(4, 8), Pair(5, 8),
+    Pair(6, 9), Pair(6, 10), Pair(6, 11), Pair(6, 12), Pair(6, 13), Pair(6, 14),
+    Pair(7, 14),
+    Pair(8, 14), Pair(8, 13), Pair(8, 12), Pair(8, 11), Pair(8, 10), Pair(8, 9),
+    Pair(9, 8), Pair(10, 8), Pair(11, 8), Pair(12, 8), Pair(13, 8), Pair(14, 8),
+    Pair(14, 7),
+    Pair(14, 6), Pair(13, 6), Pair(12, 6), Pair(11, 6), Pair(10, 6), Pair(9, 6),
+    Pair(8, 5), Pair(8, 4), Pair(8, 3), Pair(8, 2), Pair(8, 1), Pair(8, 0),
+    Pair(7, 0),
+    Pair(6, 0)
+)
+
+private fun getHomePathCoord(color: PlayerColor, step: Int): Pair<Int, Int> {
+    val s = step.coerceIn(0, 4)
+    return when (color) {
+        PlayerColor.RED -> Pair(7, 1 + s)
+        PlayerColor.GREEN -> Pair(1 + s, 7)
+        PlayerColor.YELLOW -> Pair(7, 13 - s)
+        else -> Pair(13 - s, 7)
+    }
 }

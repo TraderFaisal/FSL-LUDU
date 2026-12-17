@@ -1,0 +1,352 @@
+{
+  "entities": {
+    "UserCloudProfile": {
+      "title": "UserCloudProfile",
+      "description": "Authenticated player profile, economy stats, cosmetics, role, and account status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MODERATOR", "USER"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "BANNED"] },
+        "suspensionReason": { "type": "string" },
+        "level": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "coins": { "type": "integer" },
+        "gems": { "type": "integer" },
+        "totalMatches": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "losses": { "type": "integer" },
+        "winRate": { "type": "integer" },
+        "longestStreak": { "type": "integer" },
+        "currentStreak": { "type": "integer" },
+        "tokensCaptured": { "type": "integer" },
+        "sixesRolled": { "type": "integer" },
+        "equippedBoardTheme": { "type": "string" },
+        "equippedDiceColor": { "type": "string" },
+        "equippedDiceAnim": { "type": "string" },
+        "equippedVictoryEffect": { "type": "string" },
+        "equippedTokenSkin": { "type": "string" },
+        "equippedFrame": { "type": "string" },
+        "country": { "type": "string" },
+        "isVip": { "type": "boolean" },
+        "vipDaysRemaining": { "type": "integer" },
+        "suspiciousFlags": { "type": "integer" },
+        "rateLimitedUntilMs": { "type": "integer" },
+        "preferredLanguage": { "type": "string" },
+        "soundEnabled": { "type": "boolean" },
+        "vibrationEnabled": { "type": "boolean" },
+        "lastLoginAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "accountStatus", "createdAt"]
+    },
+    "AdminRoleRecord": {
+      "title": "AdminRoleRecord",
+      "description": "Server-verified RBAC record granting Super Admin, Admin, or Moderator privileges.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "ADMIN", "MODERATOR"] },
+        "mfaEnabled": { "type": "boolean" },
+        "grantedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "createdAt"]
+    },
+    "CloudRoomRecord": {
+      "title": "CloudRoomRecord",
+      "description": "Live or completed Ludo room synchronized from MatchAuthorityService.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "displayCode": { "type": "string" },
+        "matchSessionId": { "type": "string" },
+        "roomType": { "type": "string" },
+        "hostUid": { "type": "string" },
+        "mode": { "type": "string" },
+        "variant": { "type": "string" },
+        "environment": { "type": "string" },
+        "status": { "type": "string" },
+        "maxPlayers": { "type": "integer" },
+        "teamMode": { "type": "boolean" },
+        "turnCount": { "type": "integer" },
+        "totalRolls": { "type": "integer" },
+        "currentTurnPlayerName": { "type": "string" },
+        "playersSummary": { "type": "string" },
+        "winnerSummary": { "type": "string" },
+        "winnerVerificationSummary": { "type": "string" },
+        "riskScore": { "type": "integer" },
+        "suspiciousCount": { "type": "integer" },
+        "reported": { "type": "boolean" },
+        "startedAtMs": { "type": "integer" },
+        "lastActivityAtMs": { "type": "integer" },
+        "endedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "displayCode", "hostUid", "mode", "environment", "status", "createdAt"]
+    },
+    "CloudMatchRecord": {
+      "title": "CloudMatchRecord",
+      "description": "Completed match summary used for history, reports, and real analytics.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "roomId": { "type": "string" },
+        "matchSessionId": { "type": "string" },
+        "roomType": { "type": "string" },
+        "mode": { "type": "string" },
+        "rank": { "type": "integer" },
+        "coinsEarned": { "type": "integer" },
+        "xpEarned": { "type": "integer" },
+        "tokensCaptured": { "type": "integer" },
+        "totalRolls": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "verificationStatus": { "type": "string" },
+        "stateHash": { "type": "string" },
+        "winnerSummary": { "type": "string" },
+        "reported": { "type": "boolean" },
+        "reportReason": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "mode", "rank", "timestampMs", "createdAt"]
+    },
+    "CloudSuspiciousEvent": {
+      "title": "CloudSuspiciousEvent",
+      "description": "Anti-cheat anomaly flag awaiting human Admin/Moderator review.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string" },
+        "roomId": { "type": "string" },
+        "matchSessionId": { "type": "string" },
+        "playerId": { "type": "string" },
+        "playerName": { "type": "string" },
+        "reportedByUid": { "type": "string" },
+        "eventType": { "type": "string" },
+        "severityWeight": { "type": "integer" },
+        "details": { "type": "string" },
+        "reviewStatus": { "type": "string", "enum": ["PENDING_REVIEW", "CONFIRMED_ABUSE", "DISMISSED"] },
+        "reviewedByUid": { "type": "string" },
+        "reviewNote": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "roomId", "reportedByUid", "eventType", "reviewStatus", "createdAt"]
+    },
+    "AdminActivityCloudLog": {
+      "title": "AdminActivityCloudLog",
+      "description": "Immutable audit log for all admin, moderator, and security actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "action": { "type": "string" },
+        "targetId": { "type": "string" },
+        "details": { "type": "string" },
+        "authorized": { "type": "boolean" },
+        "rateLimited": { "type": "boolean" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "authorized", "createdAt"]
+    },
+    "AppSettingsCloud": {
+      "title": "AppSettingsCloud",
+      "description": "Centralized application, game, AI, ads, and maintenance settings.",
+      "type": "object",
+      "properties": {
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string" },
+        "aiEnabled": { "type": "boolean" },
+        "aiModel": { "type": "string" },
+        "aiFallbackModel": { "type": "string" },
+        "aiSystemInstruction": { "type": "string" },
+        "aiDailyUserQuota": { "type": "integer" },
+        "aiRateLimitPerMinute": { "type": "integer" },
+        "adsEnabled": { "type": "boolean" },
+        "adBannerEnabled": { "type": "boolean" },
+        "adRewardedEnabled": { "type": "boolean" },
+        "adInterstitialCooldownSec": { "type": "integer" },
+        "maxPlayersAllowed": { "type": "integer" },
+        "entryFeeCoins": { "type": "integer" },
+        "winnerRewardCoins": { "type": "integer" },
+        "supportedLanguages": { "type": "string" },
+        "appVersion": { "type": "string" },
+        "minSupportedVersion": { "type": "string" },
+        "snakeLudoEnabled": { "type": "boolean" },
+        "teamModeEnabled": { "type": "boolean" },
+        "tournamentEnabled": { "type": "boolean" },
+        "onlineMultiplayerEnabled": { "type": "boolean" },
+        "activeAnnouncement": { "type": "string" },
+        "bkashNumber": { "type": "string" },
+        "nagadNumber": { "type": "string" },
+        "rocketNumber": { "type": "string" },
+        "paidPlansEnabled": { "type": "boolean" },
+        "manualPaymentBdtEnabled": { "type": "boolean" },
+        "requireAdminMfa": { "type": "boolean" },
+        "updatedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["maintenanceMode", "aiEnabled", "adsEnabled", "updatedByUid", "createdAt"]
+    },
+    "AiUsageRecord": {
+      "title": "AiUsageRecord",
+      "description": "Real telemetry log for Firebase AI Logic requests.",
+      "type": "object",
+      "properties": {
+        "userUid": { "type": "string" },
+        "feature": { "type": "string" },
+        "model": { "type": "string" },
+        "status": { "type": "string" },
+        "latencyMs": { "type": "integer" },
+        "promptChars": { "type": "integer" },
+        "outputChars": { "type": "integer" },
+        "tokenEstimate": { "type": "integer" },
+        "errorMessage": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userUid", "feature", "model", "status", "latencyMs", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Player support ticket with status and optional AI categorization.",
+      "type": "object",
+      "properties": {
+        "userUid": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "userName": { "type": "string" },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "category": { "type": "string" },
+        "priority": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "IN_REVIEW", "RESOLVED", "CLOSED"] },
+        "aiCategoryHint": { "type": "string" },
+        "adminReply": { "type": "string" },
+        "resolvedByUid": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userUid", "subject", "message", "status", "createdAt"]
+    },
+    "UserReport": {
+      "title": "UserReport",
+      "description": "Abuse or match report submitted by players.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetRoomId": { "type": "string" },
+        "reason": { "type": "string" },
+        "details": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "REVIEWED", "DISMISSED"] },
+        "reviewedByUid": { "type": "string" },
+        "resolutionNote": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "reason", "status", "createdAt"]
+    },
+    "CloudPaymentOrder": {
+      "title": "CloudPaymentOrder",
+      "description": "Manual BDT payment order synced for verification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "username": { "type": "string" },
+        "packageId": { "type": "string" },
+        "packageName": { "type": "string" },
+        "packageType": { "type": "string" },
+        "amountBdt": { "type": "integer" },
+        "rewardCoins": { "type": "integer" },
+        "rewardGems": { "type": "integer" },
+        "senderBkashNumber": { "type": "string" },
+        "transactionId": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "rejectionReason": { "type": "string" },
+        "adminNote": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "packageId", "amountBdt", "status", "createdAt"]
+    },
+    "LoginActivityRecord": {
+      "title": "LoginActivityRecord",
+      "description": "Sign-in and suspicious login activity telemetry.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "eventType": { "type": "string" },
+        "deviceInfo": { "type": "string" },
+        "suspicious": { "type": "boolean" },
+        "reason": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "eventType", "suspicious", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserCloudProfile" },
+      "description": "User profiles keyed by Firebase Auth UID."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRoleRecord" },
+      "description": "RBAC registry for Super Admin, Admin, and Moderator access."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/CloudRoomRecord" },
+      "description": "Ludo rooms synchronized from MatchAuthorityService."
+    },
+    "/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/CloudMatchRecord" },
+      "description": "Match results and history."
+    },
+    "/admin_activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminActivityCloudLog" },
+      "description": "Immutable admin audit log."
+    },
+    "/app_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AppSettingsCloud" },
+      "description": "Global application, game, ads, and AI configuration."
+    },
+    "/ai_usage/{usageId}": {
+      "schema": { "$ref": "#/entities/AiUsageRecord" },
+      "description": "Real Firebase AI Logic request telemetry."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "User support tickets."
+    },
+    "/user_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/UserReport" },
+      "description": "Player abuse and match reports."
+    },
+    "/payment_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/CloudPaymentOrder" },
+      "description": "Manual BDT payment orders."
+    },
+    "/login_activity/{activityId}": {
+      "schema": { "$ref": "#/entities/LoginActivityRecord" },
+      "description": "User login and security activity records."
+    },
+    "/suspicious_events/{eventId}": {
+      "schema": { "$ref": "#/entities/CloudSuspiciousEvent" },
+      "description": "Anti-cheat telemetry awaiting moderator/admin review."
+    }
+  }
+}
