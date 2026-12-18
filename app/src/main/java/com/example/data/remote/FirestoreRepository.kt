@@ -428,6 +428,63 @@ class FirestoreRepository(
         limitCount = limitCount
     ) { snap -> snap.toObjects(CloudSuspiciousEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
 
+    fun observeProducts(): Flow<List<CloudStoreProduct>> = flow {
+        val uid = currentUidOrNull()
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("products")
+                .orderBy("displayOrder", Query.Direction.ASCENDING)
+                .limit(100)
+                .snapshots()
+                .map { snap -> snap.toObjects(CloudStoreProduct::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    val fsErr = unwrapFirestoreError(error)
+                    if (fsErr == null && error is CancellationException) throw error
+                    if (currentUidOrNull() == uid) {
+                        (fsErr ?: (error as? Exception))?.let { handleFirestoreError(it, OperationType.LIST, "products") }
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observePriceHistory(limitCount: Long = 120L): Flow<List<CloudProductPriceHistory>> = observeStaffCollection(
+        collectionName = "product_price_history",
+        orderField = "timestampMs",
+        limitCount = limitCount
+    ) { snap -> snap.toObjects(CloudProductPriceHistory::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
+    fun observeAdSettings(): Flow<List<CloudAdSetting>> = flow {
+        val uid = currentUidOrNull()
+        if (uid.isNullOrBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        emitAll(
+            db.collection("ad_settings")
+                .limit(20)
+                .snapshots()
+                .map { snap -> snap.toObjects(CloudAdSetting::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+                .catch { error ->
+                    val fsErr = unwrapFirestoreError(error)
+                    if (fsErr == null && error is CancellationException) throw error
+                    if (currentUidOrNull() == uid) {
+                        (fsErr ?: (error as? Exception))?.let { handleFirestoreError(it, OperationType.LIST, "ad_settings") }
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    fun observeOwnerActions(limitCount: Long = 150L): Flow<List<CloudOwnerAction>> = observeStaffCollection(
+        collectionName = "owner_actions",
+        orderField = "timestampMs",
+        limitCount = limitCount
+    ) { snap -> snap.toObjects(CloudOwnerAction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) }
+
     fun observeAllPaymentOrders(limitCount: Long = 100L): Flow<List<PaymentOrder>> = observeStaffCollection(
         collectionName = "payment_orders",
         orderField = "timestampMs",
@@ -570,6 +627,7 @@ class FirestoreRepository(
                         "riskScore" to snap.riskScore.coerceIn(0, 100),
                         "suspiciousCount" to snap.suspiciousCount.coerceAtLeast(0),
                         "reported" to false,
+                        "isOwnerControlled" to snap.isOwnerControlled,
                         "startedAtMs" to snap.startedAtMs,
                         "lastActivityAtMs" to snap.lastActivityAtMs,
                         "endedAtMs" to (snap.endedAtMs ?: 0L),
@@ -588,6 +646,7 @@ class FirestoreRepository(
                         "winnerVerificationSummary" to verificationNote.take(240),
                         "riskScore" to snap.riskScore.coerceIn(0, 100),
                         "suspiciousCount" to snap.suspiciousCount.coerceAtLeast(0),
+                        "isOwnerControlled" to snap.isOwnerControlled,
                         "lastActivityAtMs" to snap.lastActivityAtMs,
                         "endedAtMs" to (snap.endedAtMs ?: 0L)
                     )
@@ -1087,6 +1146,157 @@ class FirestoreRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, "admin_activity_logs")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertStoreProduct(product: StoreProduct): Result<Unit> {
+        requireUid()
+        val path = "products/${product.id}"
+        return try {
+            val docRef = db.collection("products").document(product.id)
+            val exists = docRef.get().await().exists()
+            val payload = mutableMapOf<String, Any>(
+                "id" to product.id.take(128),
+                "name" to product.name.trim().take(120),
+                "description" to product.description.trim().take(400),
+                "category" to product.category.trim().take(64),
+                "priceCoins" to product.priceCoins.coerceAtLeast(0),
+                "priceGems" to product.priceGems.coerceAtLeast(0),
+                "basePriceBdt" to product.basePriceBdt.coerceAtLeast(0),
+                "currentPrice" to product.currentPrice.coerceIn(product.minAllowedPrice, product.maxAllowedPrice),
+                "salePrice" to (product.salePrice ?: 0).coerceIn(0, product.currentPrice),
+                "discountPercent" to product.discountPercent.coerceIn(0, 95),
+                "discountStartMs" to product.discountStartMs.coerceAtLeast(0L),
+                "discountEndMs" to product.discountEndMs.coerceAtLeast(0L),
+                "minAllowedPrice" to product.minAllowedPrice.coerceAtLeast(0),
+                "maxAllowedPrice" to product.maxAllowedPrice.coerceAtLeast(product.minAllowedPrice),
+                "currency" to product.currency.ifBlank { "BDT" }.take(12),
+                "isActive" to product.isActive,
+                "availability" to product.availability.name,
+                "displayOrder" to product.displayOrder.coerceAtLeast(0),
+                "stockCount" to product.stockCount,
+                "imageUrl" to product.imageUrl.take(512),
+                "iconKey" to product.iconKey.take(32),
+                "updatedAtMs" to System.currentTimeMillis(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!exists) {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            } else {
+                docRef.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStoreProduct(productId: String): Result<Unit> {
+        requireUid()
+        val path = "products/$productId"
+        return try {
+            db.collection("products").document(productId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logProductPriceHistory(record: ProductPriceHistoryRecord): Result<Unit> {
+        val uid = currentUidOrNull() ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val path = "product_price_history/${record.id}"
+        return try {
+            db.collection("product_price_history").document(record.id).set(
+                mapOf(
+                    "id" to record.id.take(128),
+                    "productId" to record.productId.take(128),
+                    "productName" to record.productName.take(120),
+                    "previousPrice" to record.previousPrice.coerceAtLeast(0),
+                    "newPrice" to record.newPrice.coerceAtLeast(0),
+                    "previousSalePrice" to (record.previousSalePrice ?: 0).coerceAtLeast(0),
+                    "newSalePrice" to (record.newSalePrice ?: 0).coerceAtLeast(0),
+                    "changedByUid" to uid,
+                    "reason" to record.reason.ifBlank { "Owner price update" }.take(240),
+                    "timestampMs" to record.timestampMs,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveAdSetting(setting: AdSettingRecord): Result<Unit> {
+        val uid = requireUid()
+        val path = "ad_settings/${setting.id}"
+        return try {
+            val docRef = db.collection("ad_settings").document(setting.id)
+            val exists = docRef.get().await().exists()
+            val payload = mutableMapOf<String, Any>(
+                "id" to setting.id.take(128),
+                "provider" to "MONETAG",
+                "placement" to setting.placement.name,
+                "enabled" to setting.enabled,
+                "zoneId" to setting.zoneId.trim().take(64),
+                "directLinkUrl" to setting.directLinkUrl.trim().take(512),
+                "cooldownSeconds" to setting.cooldownSeconds.coerceIn(10, 3600),
+                "maxPerSession" to setting.maxPerSession.coerceIn(0, 20),
+                "testMode" to setting.testMode,
+                "status" to setting.status.take(32),
+                "updatedByUid" to uid,
+                "updatedAtMs" to System.currentTimeMillis(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!exists) {
+                payload["createdAt"] = FieldValue.serverTimestamp()
+                docRef.set(payload).await()
+            } else {
+                docRef.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun logOwnerAction(record: OwnerActionAuditRecord): Result<Unit> {
+        val user = auth.currentUser ?: return Result.failure(IllegalStateException("Unauthenticated"))
+        val path = "owner_actions/${record.id}"
+        return try {
+            db.collection("owner_actions").document(record.id).set(
+                mapOf(
+                    "id" to record.id.take(128),
+                    "ownerUid" to user.uid,
+                    "ownerEmail" to (user.email ?: record.ownerEmail).take(160),
+                    "action" to record.action.take(80),
+                    "targetType" to record.targetType.take(32),
+                    "targetId" to record.targetId.take(128),
+                    "roomId" to (record.roomId ?: "").take(128),
+                    "details" to record.details.take(500),
+                    "timestampMs" to record.timestampMs,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }

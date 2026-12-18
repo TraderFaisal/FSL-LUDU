@@ -397,4 +397,119 @@ describe("FSL Ludo Firestore Security Rules", () => {
     );
     await assertFails(deleteDoc(doc(superDb, "suspicious_events", "ac_1")));
   });
+
+  test("store products, price history, ad_settings, and owner_actions enforce RBAC and immutability", async () => {
+    const u1Db = userDb("u1", { email: "u1@example.com", email_verified: true });
+    const superDb = userDb("super1", { email: SUPER_ADMIN_EMAIL, email_verified: true });
+
+    // Regular user cannot create store products
+    await assertFails(
+      setDoc(doc(u1Db, "products", "prod_1"), {
+        id: "prod_1",
+        name: "VIP Crown",
+        category: "VIP",
+        currentPrice: 200,
+        salePrice: 150,
+        discountPercent: 25,
+        minAllowedPrice: 50,
+        maxAllowedPrice: 1000,
+        isActive: true,
+        availability: "ACTIVE",
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Super admin creates store product with valid bounds
+    await assertSucceeds(
+      setDoc(doc(superDb, "products", "prod_1"), {
+        id: "prod_1",
+        name: "VIP Crown",
+        category: "VIP",
+        currentPrice: 200,
+        salePrice: 150,
+        discountPercent: 25,
+        minAllowedPrice: 50,
+        maxAllowedPrice: 1000,
+        isActive: true,
+        availability: "ACTIVE",
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    // Regular user can read store products
+    await assertSucceeds(getDoc(doc(u1Db, "products", "prod_1")));
+
+    // Out-of-bounds price must fail even for super admin
+    await assertFails(
+      updateDoc(doc(superDb, "products", "prod_1"), {
+        currentPrice: 25,
+      })
+    );
+
+    // Immutable price history: admin creates, nobody can read as regular user or update/delete
+    await assertSucceeds(
+      setDoc(doc(superDb, "product_price_history", "ph_1"), {
+        id: "ph_1",
+        productId: "prod_1",
+        productName: "VIP Crown",
+        previousPrice: 200,
+        newPrice: 250,
+        changedByUid: "super1",
+        reason: "Seasonal adjustment",
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(getDoc(doc(u1Db, "product_price_history", "ph_1")));
+    await assertFails(deleteDoc(doc(superDb, "product_price_history", "ph_1")));
+
+    // Monetag ad_settings: regular user can read, only admin can write
+    await assertFails(
+      setDoc(doc(u1Db, "ad_settings", "monetag_HOME"), {
+        id: "monetag_HOME",
+        provider: "MONETAG",
+        placement: "HOME",
+        enabled: true,
+        zoneId: "123456",
+        directLinkUrl: "https://example.com",
+        cooldownSeconds: 120,
+        maxPerSession: 4,
+        testMode: true,
+        updatedByUid: "u1",
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(superDb, "ad_settings", "monetag_HOME"), {
+        id: "monetag_HOME",
+        provider: "MONETAG",
+        placement: "HOME",
+        enabled: true,
+        zoneId: "123456",
+        directLinkUrl: "https://example.com",
+        cooldownSeconds: 120,
+        maxPerSession: 4,
+        testMode: true,
+        updatedByUid: "super1",
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertSucceeds(getDoc(doc(u1Db, "ad_settings", "monetag_HOME")));
+
+    // Immutable owner_actions
+    await assertSucceeds(
+      setDoc(doc(superDb, "owner_actions", "oa_1"), {
+        id: "oa_1",
+        ownerUid: "super1",
+        ownerEmail: SUPER_ADMIN_EMAIL,
+        action: "SET_NEXT_DICE",
+        targetType: "DICE",
+        targetId: "room_1",
+        roomId: "room_1",
+        details: "Queued 6 in testing room",
+        createdAt: serverTimestamp(),
+      })
+    );
+    await assertFails(getDoc(doc(u1Db, "owner_actions", "oa_1")));
+    await assertFails(deleteDoc(doc(superDb, "owner_actions", "oa_1")));
+  });
 });

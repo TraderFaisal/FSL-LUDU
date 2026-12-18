@@ -46,6 +46,7 @@ import com.example.core.localization.LocalAppStrings
 import com.example.model.*
 import com.example.ui.components.AdminAuthDialog
 import com.example.ui.components.AnimatedSemanticIcon
+import com.example.ui.components.MonetagAdSlotBanner
 import com.example.ui.components.VectorCoinIcon
 import com.example.ui.components.VectorCrownIcon
 import com.example.ui.components.VectorGemIcon
@@ -78,6 +79,8 @@ fun ShopScreen(
     onAuthenticateAdmin: (String) -> AdminActionResult<String> = { AdminActionResult.Unauthorized("Unavailable") },
     initialMainTab: ShopMainTab = ShopMainTab.BKASH_STORE,
     initialPremiumCategory: PremiumCategory? = null,
+    monetagConfig: AdSettingRecord? = null,
+    onMonetagTriggered: (MonetagPlacement, Boolean, String?) -> Unit = { _, _, _ -> },
     onBuyOrEquip: (ShopItem) -> Unit,
     onCreatePackageForItem: (ShopItem) -> PremiumPackage = { item ->
         PremiumPackage(
@@ -96,6 +99,7 @@ fun ShopScreen(
     onSubmitManualBdtOrder: (PremiumPackage, ManualPaymentMethod, String, String) -> Unit = { pkg, _, num, trx ->
         onSubmitBkashOrder(pkg, num, trx)
     },
+    onSubmitManualBdtOrderValidated: ((PremiumPackage, ManualPaymentMethod, String, String) -> AdminActionResult<PaymentOrder>)? = null,
     onNavigateToAdmin: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -315,6 +319,8 @@ fun ShopScreen(
                     adminConfig = adminConfig,
                     userProfile = userProfile,
                     selectedCategory = selectedPremiumCategory,
+                    monetagConfig = monetagConfig,
+                    onMonetagTriggered = onMonetagTriggered,
                     onSelectCategory = { selectedPremiumCategory = it },
                     onSelectPackage = { pkg ->
                         if (!adminConfig.manualPaymentBdtEnabled) {
@@ -366,14 +372,34 @@ fun ShopScreen(
             onSubmitOrder = { method, senderNum, trxId ->
                 focusManager.clearFocus()
                 keyboardController?.hide()
-                onSubmitManualBdtOrder(selectedPackageForCheckout!!, method, senderNum, trxId)
-                selectedPackageForCheckout = null
-                mainTab = ShopMainTab.MY_ORDERS
-                Toast.makeText(
-                    context,
-                    "${method.title} Order Submitted! Tracking in My Orders.",
-                    Toast.LENGTH_LONG
-                ).show()
+                val targetPkg = selectedPackageForCheckout!!
+                if (onSubmitManualBdtOrderValidated != null) {
+                    when (val res = onSubmitManualBdtOrderValidated.invoke(targetPkg, method, senderNum, trxId)) {
+                        is AdminActionResult.Success -> {
+                            selectedPackageForCheckout = null
+                            mainTab = ShopMainTab.MY_ORDERS
+                            Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                        }
+                        is AdminActionResult.Rejected -> {
+                            Toast.makeText(context, res.reason, Toast.LENGTH_LONG).show()
+                        }
+                        is AdminActionResult.Unauthorized -> {
+                            Toast.makeText(context, res.reason, Toast.LENGTH_LONG).show()
+                        }
+                        is AdminActionResult.RateLimited -> {
+                            Toast.makeText(context, res.reason, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } else {
+                    onSubmitManualBdtOrder(targetPkg, method, senderNum, trxId)
+                    selectedPackageForCheckout = null
+                    mainTab = ShopMainTab.MY_ORDERS
+                    Toast.makeText(
+                        context,
+                        "${method.title} Order Submitted! Tracking in My Orders.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         )
     }
@@ -398,6 +424,8 @@ private fun BkashStoreView(
     adminConfig: AdminConfig,
     userProfile: UserProfile,
     selectedCategory: PremiumCategory?,
+    monetagConfig: AdSettingRecord? = null,
+    onMonetagTriggered: (MonetagPlacement, Boolean, String?) -> Unit = { _, _, _ -> },
     onSelectCategory: (PremiumCategory?) -> Unit,
     onSelectPackage: (PremiumPackage) -> Unit
 ) {
@@ -409,6 +437,13 @@ private fun BkashStoreView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        if (monetagConfig != null) {
+            MonetagAdSlotBanner(
+                config = monetagConfig,
+                onTriggered = onMonetagTriggered,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
         // Paid Plan & Multi-Wallet Official Gateway Banner
         Column(
             modifier = Modifier

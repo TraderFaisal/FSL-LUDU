@@ -40,6 +40,7 @@ fun AdminOverviewSectionTab(
     cloudSyncError: String?,
     recentCloudLogs: List<AdminActivityCloudLog>,
     recentLocalLogs: List<AdminAuditRecord>,
+    ownerActions: List<OwnerActionAuditRecord> = emptyList(),
     onQuickNavigate: (String) -> Unit
 ) {
     val fmt = remember { SimpleDateFormat("MMM dd HH:mm", Locale.getDefault()) }
@@ -115,11 +116,19 @@ fun AdminOverviewSectionTab(
             }
         }
 
-        // KPI Grid Row 3: Revenue & AI
+        // KPI Grid Row 3: Store, Purchases, Revenue & AI
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AdminKpiCard("Owner Controlled", "${summary.ownerControlledMatches}", "Non-public matches", NeonGreenGlow, Modifier.weight(1f))
+                AdminKpiCard("Store & Sales", "${summary.storeProductsCount} items", "Purchases: ${summary.totalPurchasesCount}", AccentEmerald, Modifier.weight(1f))
+            }
+        }
+
+        // KPI Grid Row 4: Revenue, Monetag & AI
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AdminKpiCard("BDT Revenue", "৳${summary.approvedRevenueBdt}", "${summary.pendingOrdersCount} pending orders", BkashPinkAccent, Modifier.weight(1f))
-                AdminKpiCard("AI Usage Calls", "${summary.totalAiCalls}", "Errors: ${summary.aiErrorCount} • ${summary.aiAvgLatencyMs}ms", AccentPurple, Modifier.weight(1f))
+                AdminKpiCard("Monetag Ads", summary.monetagStatus, "AI Calls: ${summary.totalAiCalls}", AccentPurple, Modifier.weight(1f))
             }
         }
 
@@ -139,12 +148,17 @@ fun AdminOverviewSectionTab(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
             ) {
+                QuickAdminPill("Dice Control", NeonGreenPrimary) { onQuickNavigate("DICE_CONTROL") }
+                QuickAdminPill("Color & UID", NeonGreenPrimary) { onQuickNavigate("COLOR_CONTROL") }
+                QuickAdminPill("Winner Mgmt", PrimaryGold) { onQuickNavigate("WINNER_MGMT") }
+                QuickAdminPill("Store Products", AccentEmerald) { onQuickNavigate("STORE_MGMT") }
+                QuickAdminPill("Price Editor", PrimaryGold) { onQuickNavigate("PRICE_MGMT") }
+                QuickAdminPill("Monetag Ads", AccentBlue) { onQuickNavigate("MONETAG_ADS") }
                 QuickAdminPill("Payment Orders (${summary.pendingOrdersCount})", BkashPinkAccent) { onQuickNavigate("ORDERS") }
                 QuickAdminPill("Manage Users", AccentBlue) { onQuickNavigate("USERS") }
                 QuickAdminPill("Rooms Dir", NeonGreenPrimary) { onQuickNavigate("LUDO_ROOMS") }
                 QuickAdminPill("Room Search", SecondaryNeon) { onQuickNavigate("ROOM_SEARCH") }
                 QuickAdminPill("Live Monitor", AccentEmerald) { onQuickNavigate("LIVE_MONITOR") }
-                QuickAdminPill("Dice Engine", PrimaryGold) { onQuickNavigate("DICE_ANALYTICS") }
                 QuickAdminPill("Anti-Cheat (${summary.suspiciousEventsCount})", LudoRed) { onQuickNavigate("ANTI_CHEAT") }
                 QuickAdminPill("AI Studio", AccentPurple) { onQuickNavigate("AI_CONTROL") }
                 QuickAdminPill("Support (${summary.openTicketsCount})", PrimaryGold) { onQuickNavigate("SUPPORT_TICKETS") }
@@ -156,7 +170,29 @@ fun AdminOverviewSectionTab(
             Text("RECENT ADMIN ACTIVITIES", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         }
 
-        if (recentCloudLogs.isEmpty() && recentLocalLogs.isEmpty()) {
+        if (ownerActions.isNotEmpty()) {
+            item {
+                Text("RECENT OWNER CONTROL ACTIONS", color = NeonGreenGlow, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+            items(ownerActions.take(6), key = { it.id }) { act ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(GlassSurfaceCard)
+                        .border(1.dp, GlassBorderGreen.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                        .padding(10.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${act.action} (${act.targetType})", color = NeonGreenGlow, fontFamily = MonoFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(fmt.format(Date(act.timestampMs.coerceAtLeast(1L))), color = TextMuted, fontFamily = MonoFontFamily, fontSize = 9.sp)
+                    }
+                    Text(act.details, color = TextWhite, fontSize = 11.sp)
+                }
+            }
+        }
+
+        if (recentCloudLogs.isEmpty() && recentLocalLogs.isEmpty() && ownerActions.isEmpty()) {
             item {
                 Box(
                     modifier = Modifier
@@ -168,7 +204,7 @@ fun AdminOverviewSectionTab(
                     Text("No admin activity events recorded yet.", color = TextMuted, fontSize = 12.sp)
                 }
             }
-        } else {
+        } else if (recentCloudLogs.isNotEmpty()) {
             items(recentCloudLogs.take(8), key = { it.docId.ifBlank { "${it.timestampMs}_${it.action}" } }) { log ->
                 Column(
                     modifier = Modifier
@@ -202,15 +238,27 @@ fun AdminDatabaseSectionTab(
     aiUsageCount: Int,
     auditLogsCount: Int,
     loginActivityCount: Int,
+    storeProductsCount: Int = 0,
+    priceHistoryCount: Int = 0,
+    adSettingsCount: Int = 0,
+    ownerActionsCount: Int = 0,
     cloudSyncError: String?,
     onClearError: () -> Unit
 ) {
-    val collections = remember(usersCount, adminsCount, roomsCount, matchesCount, ordersCount, ticketsCount, reportsCount, aiUsageCount, auditLogsCount, loginActivityCount) {
+    val collections = remember(
+        usersCount, adminsCount, roomsCount, matchesCount, ordersCount, ticketsCount,
+        reportsCount, aiUsageCount, auditLogsCount, loginActivityCount,
+        storeProductsCount, priceHistoryCount, adSettingsCount, ownerActionsCount
+    ) {
         listOf(
             Triple("users", usersCount, "Player profiles, roles, economy & status"),
             Triple("admins", adminsCount, "RBAC staff privilege directory"),
             Triple("rooms", roomsCount, "Public, Friends, Pass & Play, and Test Sandbox rooms"),
             Triple("matches", matchesCount, "Completed match records & telemetry"),
+            Triple("products", storeProductsCount, "Owner Store product catalog & pricing rules"),
+            Triple("product_price_history", priceHistoryCount, "Immutable price change & restore audit"),
+            Triple("ad_settings", adSettingsCount, "Monetag non-gameplay placements & cooldowns"),
+            Triple("owner_actions", ownerActionsCount, "Immutable Owner Admin control audit trail"),
             Triple("payment_orders", ordersCount, "Manual bKash / Nagad / Rocket BDT orders"),
             Triple("support_tickets", ticketsCount, "Player support requests & admin replies"),
             Triple("user_reports", reportsCount, "Abuse & suspicious match reports"),
@@ -230,15 +278,15 @@ fun AdminDatabaseSectionTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(SurfaceCard)
-                    .border(1.dp, if (cloudSyncError == null) AccentEmerald else LudoRed, RoundedCornerShape(14.dp))
+                    .background(GlassSurfaceCard)
+                    .border(1.dp, if (cloudSyncError == null) NeonGreenPrimary else LudoRed, RoundedCornerShape(14.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("DATABASE HEALTH & SYNC STATUS", color = PrimaryGold, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("DATABASE HEALTH & SYNC STATUS", color = NeonGreenGlow, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = if (cloudSyncError == null) "Firestore Named DB + Room SQLite v4 Cache: Healthy" else "Last Sync Notice: $cloudSyncError",
-                    color = if (cloudSyncError == null) AccentEmerald else LudoRed,
+                    text = if (cloudSyncError == null) "Firestore Named DB + Room SQLite v5 Cache: Healthy" else "Last Sync Notice: $cloudSyncError",
+                    color = if (cloudSyncError == null) NeonGreenGlow else LudoRed,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )

@@ -33,7 +33,11 @@ class GameRepository(private val context: Context) {
             context.applicationContext,
             AppDatabase::class.java,
             "fsl_ludo_db"
-        ).addMigrations(AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4).build()
+        ).addMigrations(
+            AppDatabase.MIGRATION_2_3,
+            AppDatabase.MIGRATION_3_4,
+            AppDatabase.MIGRATION_4_5
+        ).build()
     }
 
     private val _adminAuditLogs = MutableStateFlow<List<AdminAuditRecord>>(emptyList())
@@ -119,7 +123,9 @@ class GameRepository(private val context: Context) {
                         } ?: "",
                         riskScore = snap.riskScore,
                         suspiciousCount = snap.suspiciousCount,
-                        cancellationReason = snap.cancellationReason
+                        cancellationReason = snap.cancellationReason,
+                        isOwnerControlled = snap.isOwnerControlled,
+                        diceProbabilityPayload = SecureMatchCodec.encodeProbabilityConfig(snap.diceProbabilityConfig)
                     )
                 )
                 firestoreRepo?.syncRoomSnapshot(snap)
@@ -284,6 +290,22 @@ class GameRepository(private val context: Context) {
     private val _cloudSyncError = MutableStateFlow<String?>(null)
     val cloudSyncError: StateFlow<String?> = _cloudSyncError.asStateFlow()
 
+    private val _storeProducts = MutableStateFlow<List<StoreProduct>>(emptyList())
+    val storeProducts: StateFlow<List<StoreProduct>> = _storeProducts.asStateFlow()
+
+    private val _priceHistory = MutableStateFlow<List<ProductPriceHistoryRecord>>(emptyList())
+    val priceHistory: StateFlow<List<ProductPriceHistoryRecord>> = _priceHistory.asStateFlow()
+
+    private val _adSettings = MutableStateFlow<List<AdSettingRecord>>(emptyList())
+    val adSettings: StateFlow<List<AdSettingRecord>> = _adSettings.asStateFlow()
+
+    private val _ownerActions = MutableStateFlow<List<OwnerActionAuditRecord>>(emptyList())
+    val ownerActions: StateFlow<List<OwnerActionAuditRecord>> = _ownerActions.asStateFlow()
+
+    private val monetagLastShownMs = mutableMapOf<MonetagPlacement, Long>()
+    private val monetagSessionStats = mutableMapOf<MonetagPlacement, Triple<Int, Int, Int>>() // impressions, clicks, errors
+    private val monetagLastErrors = mutableMapOf<MonetagPlacement, String>()
+
     val spinSlices: List<SpinSlice> = listOf(
         SpinSlice("s1", "500 Coins", "COIN", 0xFF3B82F6, coins = 500),
         SpinSlice("s2", "20 Gems", "GEM", 0xFF06B6D4, gems = 20),
@@ -383,7 +405,9 @@ class GameRepository(private val context: Context) {
                     winnerVerification = SecureMatchCodec.decodeVerification(e.winnerVerificationPayload),
                     riskScore = e.riskScore,
                     suspiciousCount = e.suspiciousCount,
-                    cancellationReason = e.cancellationReason
+                    cancellationReason = e.cancellationReason,
+                    isOwnerControlled = e.isOwnerControlled,
+                    diceProbabilityConfig = SecureMatchCodec.decodeProbabilityConfig(e.diceProbabilityPayload)
                 )
             }
             val savedEvents = db.matchEventDao().getRecentEventsOnce().map { e ->
@@ -530,6 +554,80 @@ class GameRepository(private val context: Context) {
             PremiumPackage("b_skin_tokens", "Cosmic Orb Tokens", PremiumCategory.PREMIUM_SKINS, 59, rewardCoins = 15000, rewardItemName = "Cosmic Orb Tokens", rewardItemCategory = ShopCategory.TOKEN_SKINS, icon = "STAR", description = "Permanent unlock for Cosmic Orb Token Skin"),
             PremiumPackage("b_skin_tornado", "Shadow Tornado Tokens", PremiumCategory.PREMIUM_SKINS, 89, rewardCoins = 20000, rewardItemName = "Shadow Tornado Tokens", rewardItemCategory = ShopCategory.TOKEN_SKINS, icon = "TORNADO", description = "Ninja-hat spinning vortex token skin (Blue, Red, Green, Yellow) + 20K Coins", tag = "PREMIUM")
         )
+
+        // Seed & observe Store Products, Price History, Monetag Ad Settings, and Owner Actions in Room
+        scope.launch {
+            val existingProducts = db.storeProductDao().getAllProductsOnce()
+            if (existingProducts.isEmpty()) {
+                val seeded = buildInitialStoreProducts()
+                db.storeProductDao().upsertAll(seeded.map(::mapProductToEntity))
+            }
+            db.storeProductDao().getAllProducts().collect { entities ->
+                val list = entities.map(::mapEntityToProduct)
+                _storeProducts.value = list
+                syncProductsToStoreCatalog(list)
+                recomputeAnalytics()
+            }
+        }
+        scope.launch {
+            db.productPriceHistoryDao().getRecentPriceHistory().collect { list ->
+                _priceHistory.value = list.map { e ->
+                    ProductPriceHistoryRecord(
+                        id = e.id,
+                        productId = e.productId,
+                        productName = e.productName,
+                        previousPrice = e.previousPrice,
+                        newPrice = e.newPrice,
+                        previousSalePrice = e.previousSalePrice,
+                        newSalePrice = e.newSalePrice,
+                        changedByUid = e.changedByUid,
+                        reason = e.reason,
+                        timestampMs = e.timestampMs
+                    )
+                }
+            }
+        }
+        scope.launch {
+            val existingAds = db.adSettingDao().getAllAdSettingsOnce()
+            if (existingAds.isEmpty()) {
+                val seededAds = MonetagPlacement.entries.map { placement ->
+                    AdSettingEntity(
+                        id = "monetag_${placement.name}",
+                        provider = "MONETAG",
+                        placementName = placement.name,
+                        enabled = false,
+                        zoneId = "",
+                        directLinkUrl = "",
+                        cooldownSeconds = 120,
+                        maxPerSession = 4,
+                        testMode = false,
+                        status = "INACTIVE"
+                    )
+                }
+                db.adSettingDao().upsertAll(seededAds)
+            }
+            db.adSettingDao().getAllAdSettings().collect { entities ->
+                _adSettings.value = entities.map(::mapEntityToAdSetting)
+                recomputeAnalytics()
+            }
+        }
+        scope.launch {
+            db.ownerActionDao().getRecentActions().collect { list ->
+                _ownerActions.value = list.map { e ->
+                    OwnerActionAuditRecord(
+                        id = e.id,
+                        ownerUid = e.ownerUid,
+                        ownerEmail = e.ownerEmail,
+                        action = e.action,
+                        targetType = e.targetType,
+                        targetId = e.targetId,
+                        roomId = e.roomId,
+                        details = e.details,
+                        timestampMs = e.timestampMs
+                    )
+                }
+            }
+        }
 
         // Achievements
         _achievements.value = listOf(
@@ -786,6 +884,73 @@ class GameRepository(private val context: Context) {
                 _myAiUsageCloud.value = usage
             }
         }
+
+        cloudSessionJobs += scope.launch {
+            repo.observeProducts().collect { cloudProducts ->
+                if (cloudProducts.isNotEmpty()) {
+                    val localById = _storeProducts.value.associateBy { it.id }
+                    val mergedEntities = cloudProducts.map { cp ->
+                        val local = localById[cp.id]
+                        StoreProductEntity(
+                            id = cp.id.ifBlank { cp.docId },
+                            name = cp.name,
+                            description = cp.description,
+                            category = cp.category,
+                            priceCoins = cp.priceCoins,
+                            priceGems = cp.priceGems,
+                            basePriceBdt = cp.basePriceBdt,
+                            currentPrice = cp.currentPrice,
+                            salePrice = cp.salePrice.takeIf { it > 0 && it < cp.currentPrice },
+                            discountPercent = cp.discountPercent,
+                            discountStartMs = cp.discountStartMs,
+                            discountEndMs = cp.discountEndMs,
+                            minAllowedPrice = cp.minAllowedPrice,
+                            maxAllowedPrice = cp.maxAllowedPrice,
+                            currency = cp.currency.ifBlank { "BDT" },
+                            isActive = cp.isActive,
+                            availability = cp.availability,
+                            displayOrder = cp.displayOrder,
+                            stockCount = cp.stockCount,
+                            imageUrl = cp.imageUrl,
+                            iconKey = cp.iconKey,
+                            rewardCoins = local?.rewardCoins ?: 0,
+                            rewardGems = local?.rewardGems ?: 0,
+                            rewardPowerUpsCount = local?.rewardPowerUpsCount ?: 0,
+                            vipDays = local?.vipDays ?: 0,
+                            unlockAllItems = local?.unlockAllItems ?: false,
+                            linkedShopItemId = local?.linkedShopItemId,
+                            linkedPackageId = local?.linkedPackageId ?: cp.id,
+                            updatedAtMs = cp.updatedAtMs
+                        )
+                    }
+                    db.storeProductDao().upsertAll(mergedEntities)
+                }
+            }
+        }
+
+        cloudSessionJobs += scope.launch {
+            repo.observeAdSettings().collect { cloudAds ->
+                if (cloudAds.isNotEmpty()) {
+                    val entities = cloudAds.map { ca ->
+                        AdSettingEntity(
+                            id = ca.id.ifBlank { ca.docId },
+                            provider = ca.provider.ifBlank { "MONETAG" },
+                            placementName = ca.placement,
+                            enabled = ca.enabled,
+                            zoneId = ca.zoneId,
+                            directLinkUrl = ca.directLinkUrl,
+                            cooldownSeconds = ca.cooldownSeconds,
+                            maxPerSession = ca.maxPerSession,
+                            testMode = ca.testMode,
+                            status = ca.status,
+                            updatedByUid = ca.updatedByUid,
+                            updatedAtMs = ca.updatedAtMs
+                        )
+                    }
+                    db.adSettingDao().upsertAll(entities)
+                }
+            }
+        }
     }
 
     private fun startStaffListenersIfNeeded(uid: String) {
@@ -885,11 +1050,55 @@ class GameRepository(private val context: Context) {
                 antiCheatEngine.hydrateEvents(hydrated)
             }
         }
+        staffListenerJobs += scope.launch {
+            repo.observePriceHistory().collect { cloudHistory ->
+                if (cloudHistory.isNotEmpty()) {
+                    cloudHistory.forEach { ch ->
+                        db.productPriceHistoryDao().insertHistory(
+                            ProductPriceHistoryEntity(
+                                id = ch.id.ifBlank { ch.docId },
+                                productId = ch.productId,
+                                productName = ch.productName,
+                                previousPrice = ch.previousPrice,
+                                newPrice = ch.newPrice,
+                                previousSalePrice = ch.previousSalePrice.takeIf { it > 0 },
+                                newSalePrice = ch.newSalePrice.takeIf { it > 0 },
+                                changedByUid = ch.changedByUid,
+                                reason = ch.reason,
+                                timestampMs = ch.timestampMs
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        staffListenerJobs += scope.launch {
+            repo.observeOwnerActions().collect { cloudActions ->
+                if (cloudActions.isNotEmpty()) {
+                    cloudActions.forEach { ca ->
+                        db.ownerActionDao().insertAction(
+                            OwnerActionEntity(
+                                id = ca.id.ifBlank { ca.docId },
+                                ownerUid = ca.ownerUid,
+                                ownerEmail = ca.ownerEmail,
+                                action = ca.action,
+                                targetType = ca.targetType,
+                                targetId = ca.targetId,
+                                roomId = ca.roomId.ifBlank { null },
+                                details = ca.details,
+                                timestampMs = ca.timestampMs
+                            )
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun recomputeAnalytics() {
         val effectiveOrders = if (_cloudPaymentOrders.value.isNotEmpty()) _cloudPaymentOrders.value else _paymentOrders.value
         val effectiveAi = if (_allAiUsageCloud.value.isNotEmpty()) _allAiUsageCloud.value else _myAiUsageCloud.value
+        val ownerControlledCount = matchAuthorityService.liveRoomSnapshots.value.count { it.isOwnerControlled }
         _realAnalyticsSummary.value = AnalyticsCalculator.computeSummary(
             users = _allUsersCloud.value,
             rooms = _allRoomsCloud.value,
@@ -898,7 +1107,10 @@ class GameRepository(private val context: Context) {
             aiUsage = effectiveAi,
             tickets = _allTicketsCloud.value,
             reports = _allReportsCloud.value,
-            loginActivities = _loginActivitiesCloud.value
+            loginActivities = _loginActivitiesCloud.value,
+            ownerControlledMatchesCount = ownerControlledCount,
+            storeProductsCount = _storeProducts.value.size,
+            monetagStatus = getMonetagOverviewStatus()
         )
     }
 
@@ -999,6 +1211,43 @@ class GameRepository(private val context: Context) {
         trxId: String
     ): PaymentOrder = submitManualBdtPaymentOrder(pkg, ManualPaymentMethod.BKASH, senderNumber, trxId)
 
+    fun submitManualBdtPaymentOrderValidated(
+        pkg: PremiumPackage,
+        paymentMethod: ManualPaymentMethod,
+        senderNumber: String,
+        trxId: String
+    ): AdminActionResult<PaymentOrder> {
+        val cleanTrx = trxId.uppercase().trim()
+        if (cleanTrx.length < 4) {
+            return AdminActionResult.Rejected("Enter a valid Transaction ID (min 4 characters).")
+        }
+        val cleanSender = senderNumber.trim()
+        if (cleanSender.length < 8) {
+            return AdminActionResult.Rejected("Enter a valid sender mobile number.")
+        }
+        val duplicate = _paymentOrders.value.any { existing ->
+            existing.transactionId.equals(cleanTrx, ignoreCase = true) &&
+                existing.status != PaymentOrderStatus.REJECTED
+        }
+        if (duplicate) {
+            return AdminActionResult.Rejected("Duplicate Transaction ID '$cleanTrx' is already submitted or approved.")
+        }
+        val matchedProduct = _storeProducts.value.firstOrNull {
+            it.linkedPackageId == pkg.id || it.id == pkg.id || it.linkedShopItemId == pkg.id.removePrefix("direct_")
+        }
+        if (matchedProduct != null && (!matchedProduct.isActive || matchedProduct.availability != ProductAvailability.ACTIVE)) {
+            return AdminActionResult.Rejected("This product is currently ${matchedProduct.availability.label}.")
+        }
+        val authoritativeBdt = matchedProduct?.effectivePriceBdt() ?: pkg.priceBdt
+        val order = submitManualBdtPaymentOrder(
+            pkg = pkg.copy(priceBdt = authoritativeBdt),
+            paymentMethod = paymentMethod,
+            senderNumber = cleanSender,
+            trxId = cleanTrx
+        )
+        return AdminActionResult.Success(order, "Payment order #${order.id} submitted.")
+    }
+
     fun submitManualBdtPaymentOrder(
         pkg: PremiumPackage,
         paymentMethod: ManualPaymentMethod,
@@ -1009,15 +1258,19 @@ class GameRepository(private val context: Context) {
         val orderId = "FSL-" + (1000..9999).random() + "-" + (10..99).random()
         val autoApprove = _adminConfig.value.isAutoApprove
         val formattedSender = "${paymentMethod.title} • ${senderNumber.trim()}"
+        val matchedProduct = _storeProducts.value.firstOrNull {
+            it.linkedPackageId == pkg.id || it.id == pkg.id || it.linkedShopItemId == pkg.id.removePrefix("direct_")
+        }
+        val authoritativeAmount = matchedProduct?.effectivePriceBdt() ?: pkg.priceBdt
 
         val newOrder = PaymentOrder(
             id = orderId,
             userId = currentUser.id,
             username = currentUser.username,
             packageId = pkg.id,
-            packageName = pkg.title,
+            packageName = matchedProduct?.name ?: pkg.title,
             packageType = pkg.category.name,
-            amountBdt = pkg.priceBdt,
+            amountBdt = authoritativeAmount,
             rewardCoins = pkg.rewardCoins,
             rewardGems = pkg.rewardGems,
             rewardItemId = pkg.rewardItemName,
@@ -1954,5 +2207,535 @@ class GameRepository(private val context: Context) {
         markDiceFxUnlocked(style.id)
         equipVictoryEffect(style)
         return true
+    }
+
+    // ================= Store & Product Price Management + Monetag Controller =================
+
+    private fun buildInitialStoreProducts(): List<StoreProduct> {
+        val pkgProducts = _premiumPackages.value.mapIndexed { idx, pkg ->
+            StoreProduct(
+                id = pkg.id,
+                name = pkg.title,
+                description = pkg.description,
+                category = pkg.category.name,
+                priceCoins = 0,
+                priceGems = 0,
+                basePriceBdt = pkg.priceBdt,
+                currentPrice = pkg.priceBdt,
+                salePrice = null,
+                discountPercent = 0,
+                minAllowedPrice = 10,
+                maxAllowedPrice = 50000,
+                currency = "BDT",
+                isActive = true,
+                availability = ProductAvailability.ACTIVE,
+                displayOrder = idx,
+                stockCount = -1,
+                iconKey = pkg.icon,
+                rewardCoins = pkg.rewardCoins,
+                rewardGems = pkg.rewardGems,
+                rewardPowerUpsCount = pkg.rewardPowerUpsCount,
+                vipDays = pkg.vipDays,
+                unlockAllItems = pkg.unlockAllItems,
+                linkedShopItemId = pkg.rewardItemName,
+                linkedPackageId = pkg.id
+            )
+        }
+        val shopProducts = _shopItems.value
+            .filter { it.priceBdt > 0 }
+            .mapIndexed { idx, item ->
+                StoreProduct(
+                    id = "shop_${item.id}",
+                    name = item.name,
+                    description = item.description,
+                    category = item.category.name,
+                    priceCoins = item.priceCoins,
+                    priceGems = item.priceGems,
+                    basePriceBdt = item.priceBdt,
+                    currentPrice = item.priceBdt,
+                    salePrice = null,
+                    discountPercent = 0,
+                    minAllowedPrice = 10,
+                    maxAllowedPrice = 25000,
+                    currency = "BDT",
+                    isActive = true,
+                    availability = ProductAvailability.ACTIVE,
+                    displayOrder = pkgProducts.size + idx,
+                    stockCount = -1,
+                    iconKey = item.previewIcon,
+                    linkedShopItemId = item.id,
+                    linkedPackageId = "direct_${item.id}"
+                )
+            }
+        return pkgProducts + shopProducts
+    }
+
+    private fun mapProductToEntity(p: StoreProduct): StoreProductEntity = StoreProductEntity(
+        id = p.id,
+        name = p.name,
+        description = p.description,
+        category = p.category,
+        priceCoins = p.priceCoins,
+        priceGems = p.priceGems,
+        basePriceBdt = p.basePriceBdt,
+        currentPrice = p.currentPrice,
+        salePrice = p.salePrice,
+        discountPercent = p.discountPercent,
+        discountStartMs = p.discountStartMs,
+        discountEndMs = p.discountEndMs,
+        minAllowedPrice = p.minAllowedPrice,
+        maxAllowedPrice = p.maxAllowedPrice,
+        currency = p.currency,
+        isActive = p.isActive,
+        availability = p.availability.name,
+        displayOrder = p.displayOrder,
+        stockCount = p.stockCount,
+        imageUrl = p.imageUrl,
+        iconKey = p.iconKey,
+        rewardCoins = p.rewardCoins,
+        rewardGems = p.rewardGems,
+        rewardPowerUpsCount = p.rewardPowerUpsCount,
+        vipDays = p.vipDays,
+        unlockAllItems = p.unlockAllItems,
+        linkedShopItemId = p.linkedShopItemId,
+        linkedPackageId = p.linkedPackageId,
+        updatedAtMs = p.updatedAtMs
+    )
+
+    private fun mapEntityToProduct(e: StoreProductEntity): StoreProduct = StoreProduct(
+        id = e.id,
+        name = e.name,
+        description = e.description,
+        category = e.category,
+        priceCoins = e.priceCoins,
+        priceGems = e.priceGems,
+        basePriceBdt = e.basePriceBdt,
+        currentPrice = e.currentPrice,
+        salePrice = e.salePrice,
+        discountPercent = e.discountPercent,
+        discountStartMs = e.discountStartMs,
+        discountEndMs = e.discountEndMs,
+        minAllowedPrice = e.minAllowedPrice,
+        maxAllowedPrice = e.maxAllowedPrice,
+        currency = e.currency,
+        isActive = e.isActive,
+        availability = ProductAvailability.fromString(e.availability),
+        displayOrder = e.displayOrder,
+        stockCount = e.stockCount,
+        imageUrl = e.imageUrl,
+        iconKey = e.iconKey,
+        rewardCoins = e.rewardCoins,
+        rewardGems = e.rewardGems,
+        rewardPowerUpsCount = e.rewardPowerUpsCount,
+        vipDays = e.vipDays,
+        unlockAllItems = e.unlockAllItems,
+        linkedShopItemId = e.linkedShopItemId,
+        linkedPackageId = e.linkedPackageId,
+        updatedAtMs = e.updatedAtMs
+    )
+
+    private fun mapEntityToAdSetting(e: AdSettingEntity): AdSettingRecord {
+        val placement = runCatching { MonetagPlacement.valueOf(e.placementName) }.getOrDefault(MonetagPlacement.HOME)
+        val stats = monetagSessionStats[placement] ?: Triple(0, 0, 0)
+        return AdSettingRecord(
+            id = e.id,
+            provider = e.provider,
+            placement = placement,
+            enabled = e.enabled,
+            zoneId = e.zoneId,
+            directLinkUrl = e.directLinkUrl,
+            cooldownSeconds = e.cooldownSeconds,
+            maxPerSession = e.maxPerSession,
+            testMode = e.testMode,
+            status = e.status,
+            sessionImpressions = stats.first,
+            sessionClicks = stats.second,
+            sessionErrors = stats.third,
+            lastError = monetagLastErrors[placement] ?: "",
+            updatedByUid = e.updatedByUid,
+            updatedAtMs = e.updatedAtMs
+        )
+    }
+
+    private fun syncProductsToStoreCatalog(products: List<StoreProduct>) {
+        if (products.isEmpty()) return
+        val byPkgId = products.associateBy { it.linkedPackageId ?: it.id }
+        val byShopId = products.mapNotNull { p -> p.linkedShopItemId?.let { it to p } }.toMap()
+
+        val updatedPkgs = _premiumPackages.value.map { pkg ->
+            val p = byPkgId[pkg.id] ?: return@map pkg
+            val effective = p.effectivePriceBdt()
+            val saleTag = if (p.hasActiveSale()) "SALE -${p.discountPercent}%" else pkg.tag
+            pkg.copy(
+                title = p.name,
+                description = p.description,
+                priceBdt = effective,
+                rewardCoins = if (p.rewardCoins > 0) p.rewardCoins else pkg.rewardCoins,
+                rewardGems = if (p.rewardGems > 0) p.rewardGems else pkg.rewardGems,
+                tag = saleTag
+            )
+        }.filter { pkg ->
+            val p = byPkgId[pkg.id]
+            p == null || (p.isActive && p.availability == ProductAvailability.ACTIVE)
+        }
+        // Also append custom owner-created BDT products that aren't in built-in packages
+        val existingPkgIds = updatedPkgs.mapTo(HashSet()) { it.id }
+        val extraPkgs = products
+            .filter { p ->
+                p.isActive &&
+                    p.availability == ProductAvailability.ACTIVE &&
+                    p.basePriceBdt > 0 &&
+                    !existingPkgIds.contains(p.linkedPackageId ?: p.id) &&
+                    !p.id.startsWith("shop_")
+            }
+            .map { p ->
+                val cat = runCatching { PremiumCategory.valueOf(p.category) }.getOrDefault(PremiumCategory.SPECIAL_BUNDLES)
+                PremiumPackage(
+                    id = p.id,
+                    title = p.name,
+                    category = cat,
+                    priceBdt = p.effectivePriceBdt(),
+                    rewardCoins = p.rewardCoins,
+                    rewardGems = p.rewardGems,
+                    icon = p.iconKey,
+                    description = p.description,
+                    tag = if (p.hasActiveSale()) "SALE -${p.discountPercent}%" else "OWNER ITEM",
+                    isVipPass = p.vipDays > 0,
+                    vipDays = p.vipDays,
+                    rewardPowerUpsCount = p.rewardPowerUpsCount,
+                    unlockAllItems = p.unlockAllItems
+                )
+            }
+        _premiumPackages.value = updatedPkgs + extraPkgs
+
+        _shopItems.value = _shopItems.value.map { item ->
+            val p = byShopId[item.id] ?: return@map item
+            item.copy(
+                name = p.name,
+                description = p.description,
+                priceCoins = p.priceCoins,
+                priceGems = p.priceGems,
+                priceBdt = p.effectivePriceBdt()
+            )
+        }
+    }
+
+    fun upsertStoreProduct(
+        product: StoreProduct,
+        sessionToken: String? = adminAuthService.getActiveSessionTokenOrNull()
+    ): AdminActionResult<StoreProduct> {
+        val gate = adminAuthService.authorizeAction(sessionToken, "OWNER_UPSERT_STORE_PRODUCT", product.id)
+        gate.asFailureOrNull()?.let { return it }
+
+        val cleanName = product.name.trim()
+        if (cleanName.length < 2) return AdminActionResult.Rejected("Product name must be at least 2 characters.")
+        if (product.minAllowedPrice < 0 || product.maxAllowedPrice < product.minAllowedPrice) {
+            return AdminActionResult.Rejected("Invalid price bounds (max must be >= min).")
+        }
+        if (product.currentPrice < product.minAllowedPrice || product.currentPrice > product.maxAllowedPrice) {
+            return AdminActionResult.Rejected(
+                "Current price (${product.currentPrice}) must stay within ${product.minAllowedPrice}..${product.maxAllowedPrice}."
+            )
+        }
+        val cleanSale = product.salePrice?.takeIf { it in 1 until product.currentPrice }
+        val discountPct = if (cleanSale != null && product.currentPrice > 0) {
+            (((product.currentPrice - cleanSale) * 100f) / product.currentPrice).toInt().coerceIn(1, 95)
+        } else 0
+        val normalized = product.copy(
+            id = product.id.ifBlank { "prod_${System.currentTimeMillis()}" },
+            name = cleanName.take(120),
+            description = product.description.trim().take(400),
+            salePrice = cleanSale,
+            discountPercent = discountPct,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        scope.launch {
+            db.storeProductDao().upsertProduct(mapProductToEntity(normalized))
+            firestoreRepo?.upsertStoreProduct(normalized)
+        }
+        recordOwnerAction(
+            action = "UPSERT_STORE_PRODUCT",
+            targetType = "STORE",
+            targetId = normalized.id,
+            roomId = null,
+            details = "Saved product ${normalized.name} (৳${normalized.currentPrice}, active=${normalized.isActive})"
+        )
+        return AdminActionResult.Success(normalized, "Store product saved.")
+    }
+
+    fun updateStoreProductPrice(
+        productId: String,
+        newPrice: Int,
+        newSalePrice: Int?,
+        discountStartMs: Long,
+        discountEndMs: Long,
+        isActive: Boolean,
+        availability: ProductAvailability,
+        reason: String,
+        sessionToken: String? = adminAuthService.getActiveSessionTokenOrNull()
+    ): AdminActionResult<StoreProduct> {
+        val gate = adminAuthService.authorizeAction(sessionToken, "OWNER_UPDATE_PRODUCT_PRICE", productId)
+        gate.asFailureOrNull()?.let { return it }
+
+        val existing = _storeProducts.value.firstOrNull { it.id == productId }
+            ?: return AdminActionResult.Rejected("Product '$productId' not found.")
+        if (newPrice < existing.minAllowedPrice || newPrice > existing.maxAllowedPrice) {
+            return AdminActionResult.Rejected(
+                "Price ৳$newPrice violates allowed bounds (৳${existing.minAllowedPrice}..৳${existing.maxAllowedPrice})."
+            )
+        }
+        if (newSalePrice != null && (newSalePrice <= 0 || newSalePrice >= newPrice)) {
+            return AdminActionResult.Rejected("Sale price must be > 0 and strictly lower than regular price (৳$newPrice).")
+        }
+        if (discountEndMs > 0L && discountStartMs > 0L && discountEndMs < discountStartMs) {
+            return AdminActionResult.Rejected("Discount end time cannot be earlier than start time.")
+        }
+
+        val now = System.currentTimeMillis()
+        val computedDiscount = if (newSalePrice != null && newPrice > 0) {
+            (((newPrice - newSalePrice) * 100f) / newPrice).toInt().coerceIn(1, 95)
+        } else 0
+        val updated = existing.copy(
+            currentPrice = newPrice,
+            basePriceBdt = newPrice,
+            salePrice = newSalePrice,
+            discountPercent = computedDiscount,
+            discountStartMs = discountStartMs,
+            discountEndMs = discountEndMs,
+            isActive = isActive,
+            availability = availability,
+            updatedAtMs = now
+        )
+
+        val ownerUid = _cloudUserProfile.value?.uid ?: boundUid ?: "OWNER_LOCAL"
+        val cleanReason = reason.trim().ifBlank { "Owner price update" }
+        val historyRecord = ProductPriceHistoryRecord(
+            id = "ph_${now}_${(100..999).random()}",
+            productId = updated.id,
+            productName = updated.name,
+            previousPrice = existing.currentPrice,
+            newPrice = newPrice,
+            previousSalePrice = existing.salePrice,
+            newSalePrice = newSalePrice,
+            changedByUid = ownerUid,
+            reason = cleanReason,
+            timestampMs = now
+        )
+
+        scope.launch {
+            db.storeProductDao().upsertProduct(mapProductToEntity(updated))
+            db.productPriceHistoryDao().insertHistory(
+                ProductPriceHistoryEntity(
+                    id = historyRecord.id,
+                    productId = historyRecord.productId,
+                    productName = historyRecord.productName,
+                    previousPrice = historyRecord.previousPrice,
+                    newPrice = historyRecord.newPrice,
+                    previousSalePrice = historyRecord.previousSalePrice,
+                    newSalePrice = historyRecord.newSalePrice,
+                    changedByUid = historyRecord.changedByUid,
+                    reason = historyRecord.reason,
+                    timestampMs = historyRecord.timestampMs
+                )
+            )
+            firestoreRepo?.upsertStoreProduct(updated)
+            firestoreRepo?.logProductPriceHistory(historyRecord)
+        }
+        recordOwnerAction(
+            action = "UPDATE_PRODUCT_PRICE",
+            targetType = "PRICE",
+            targetId = updated.id,
+            roomId = null,
+            details = "${updated.name}: ৳${existing.currentPrice} -> ৳$newPrice (sale=${newSalePrice ?: "None"}) | $cleanReason"
+        )
+        return AdminActionResult.Success(updated, "Price updated and synced live.")
+    }
+
+    fun restorePreviousProductPrice(
+        historyRecord: ProductPriceHistoryRecord,
+        sessionToken: String? = adminAuthService.getActiveSessionTokenOrNull()
+    ): AdminActionResult<StoreProduct> {
+        val current = _storeProducts.value.firstOrNull { it.id == historyRecord.productId }
+            ?: return AdminActionResult.Rejected("Product no longer exists.")
+        return updateStoreProductPrice(
+            productId = current.id,
+            newPrice = historyRecord.previousPrice,
+            newSalePrice = historyRecord.previousSalePrice,
+            discountStartMs = current.discountStartMs,
+            discountEndMs = current.discountEndMs,
+            isActive = current.isActive,
+            availability = current.availability,
+            reason = "Restored previous price from audit #${historyRecord.id.takeLast(6)}",
+            sessionToken = sessionToken
+        )
+    }
+
+    fun deleteStoreProduct(
+        productId: String,
+        sessionToken: String? = adminAuthService.getActiveSessionTokenOrNull()
+    ): AdminActionResult<Unit> {
+        val gate = adminAuthService.authorizeAction(sessionToken, "OWNER_DELETE_STORE_PRODUCT", productId)
+        if (gate !is AdminActionResult.Success) return gate
+        scope.launch {
+            db.storeProductDao().deleteById(productId)
+            firestoreRepo?.deleteStoreProduct(productId)
+        }
+        recordOwnerAction(
+            action = "DELETE_STORE_PRODUCT",
+            targetType = "STORE",
+            targetId = productId,
+            roomId = null,
+            details = "Deleted store product $productId"
+        )
+        return AdminActionResult.Success(Unit, "Product deleted.")
+    }
+
+    fun saveMonetagPlacement(
+        setting: AdSettingRecord,
+        sessionToken: String? = adminAuthService.getActiveSessionTokenOrNull()
+    ): AdminActionResult<AdSettingRecord> {
+        val gate = adminAuthService.authorizeAction(sessionToken, "OWNER_SAVE_MONETAG", setting.id)
+        gate.asFailureOrNull()?.let { return it }
+
+        val cleanZone = setting.zoneId.trim()
+        val cleanUrl = setting.directLinkUrl.trim()
+        if (cleanUrl.isNotBlank() && !cleanUrl.startsWith("https://", ignoreCase = true) && !cleanUrl.startsWith("http://", ignoreCase = true)) {
+            return AdminActionResult.Rejected("Direct Link URL must start with https:// or http://.")
+        }
+        val isConfigured = cleanZone.isNotBlank() || cleanUrl.isNotBlank()
+        val computedStatus = when {
+            !setting.enabled -> "INACTIVE"
+            !isConfigured -> "CONFIG_MISSING"
+            else -> "ACTIVE"
+        }
+        val ownerUid = _cloudUserProfile.value?.uid ?: boundUid ?: "OWNER_LOCAL"
+        val now = System.currentTimeMillis()
+        val normalized = setting.copy(
+            id = "monetag_${setting.placement.name}",
+            provider = "MONETAG",
+            zoneId = cleanZone,
+            directLinkUrl = cleanUrl,
+            cooldownSeconds = setting.cooldownSeconds.coerceIn(10, 3600),
+            maxPerSession = setting.maxPerSession.coerceIn(0, 20),
+            status = computedStatus,
+            updatedByUid = ownerUid,
+            updatedAtMs = now
+        )
+        scope.launch {
+            db.adSettingDao().upsertSetting(
+                AdSettingEntity(
+                    id = normalized.id,
+                    provider = normalized.provider,
+                    placementName = normalized.placement.name,
+                    enabled = normalized.enabled,
+                    zoneId = normalized.zoneId,
+                    directLinkUrl = normalized.directLinkUrl,
+                    cooldownSeconds = normalized.cooldownSeconds,
+                    maxPerSession = normalized.maxPerSession,
+                    testMode = normalized.testMode,
+                    status = normalized.status,
+                    updatedByUid = normalized.updatedByUid,
+                    updatedAtMs = normalized.updatedAtMs
+                )
+            )
+            firestoreRepo?.saveAdSetting(normalized)
+        }
+        recordOwnerAction(
+            action = "UPDATE_MONETAG_PLACEMENT",
+            targetType = "MONETAG",
+            targetId = normalized.id,
+            roomId = null,
+            details = "${normalized.placement.name}: enabled=${normalized.enabled}, status=${normalized.status}, cooldown=${normalized.cooldownSeconds}s"
+        )
+        return AdminActionResult.Success(normalized, "Monetag ${normalized.placement.title} saved.")
+    }
+
+    fun getMonetagPlacementConfig(placement: MonetagPlacement): AdSettingRecord? {
+        if (!_appSettings.value.adsEnabled) return null
+        val setting = _adSettings.value.firstOrNull { it.placement == placement } ?: return null
+        if (!setting.enabled) return null
+        val hasTarget = setting.zoneId.isNotBlank() || setting.directLinkUrl.isNotBlank()
+        if (!hasTarget) return null
+        val stats = monetagSessionStats[placement] ?: Triple(0, 0, 0)
+        if (setting.maxPerSession > 0 && stats.first >= setting.maxPerSession) return null
+        val lastShown = monetagLastShownMs[placement] ?: 0L
+        if (lastShown > 0L && (System.currentTimeMillis() - lastShown) < setting.cooldownSeconds * 1000L) {
+            return null
+        }
+        return setting
+    }
+
+    fun recordMonetagTrigger(placement: MonetagPlacement, clicked: Boolean, errorMessage: String? = null) {
+        val now = System.currentTimeMillis()
+        monetagLastShownMs[placement] = now
+        val prev = monetagSessionStats[placement] ?: Triple(0, 0, 0)
+        monetagSessionStats[placement] = Triple(
+            prev.first + if (!clicked && errorMessage == null) 1 else 0,
+            prev.second + if (clicked) 1 else 0,
+            prev.third + if (errorMessage != null) 1 else 0
+        )
+        if (errorMessage != null) {
+            monetagLastErrors[placement] = errorMessage
+        }
+        _adSettings.value = _adSettings.value.map { s ->
+            if (s.placement == placement) {
+                val stats = monetagSessionStats[placement] ?: Triple(0, 0, 0)
+                s.copy(
+                    sessionImpressions = stats.first,
+                    sessionClicks = stats.second,
+                    sessionErrors = stats.third,
+                    lastError = monetagLastErrors[placement] ?: ""
+                )
+            } else s
+        }
+    }
+
+    fun getMonetagOverviewStatus(): String {
+        if (!_appSettings.value.adsEnabled) return "DISABLED"
+        val configuredActive = _adSettings.value.count {
+            it.enabled && (it.zoneId.isNotBlank() || it.directLinkUrl.isNotBlank())
+        }
+        val total = MonetagPlacement.entries.size
+        return if (configuredActive > 0) "$configuredActive/$total ACTIVE" else "NO ZONE SET"
+    }
+
+    fun recordOwnerAction(
+        action: String,
+        targetType: String,
+        targetId: String,
+        roomId: String?,
+        details: String
+    ) {
+        val now = System.currentTimeMillis()
+        val uid = _cloudUserProfile.value?.uid ?: boundUid ?: "OWNER_LOCAL"
+        val email = _cloudUserProfile.value?.email ?: "owner@fslludo.com"
+        val record = OwnerActionAuditRecord(
+            id = "oa_${now}_${(100..999).random()}",
+            ownerUid = uid,
+            ownerEmail = email,
+            action = action,
+            targetType = targetType,
+            targetId = targetId,
+            roomId = roomId,
+            details = details.take(500),
+            timestampMs = now
+        )
+        scope.launch {
+            db.ownerActionDao().insertAction(
+                OwnerActionEntity(
+                    id = record.id,
+                    ownerUid = record.ownerUid,
+                    ownerEmail = record.ownerEmail,
+                    action = record.action,
+                    targetType = record.targetType,
+                    targetId = record.targetId,
+                    roomId = record.roomId,
+                    details = record.details,
+                    timestampMs = record.timestampMs
+                )
+            )
+            firestoreRepo?.logOwnerAction(record)
+        }
+        adminAuthService.logAuthorizedAction(action, roomId ?: targetId, details)
     }
 }

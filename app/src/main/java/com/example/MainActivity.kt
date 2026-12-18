@@ -155,6 +155,10 @@ class MainActivity : ComponentActivity() {
                                 val loginActivitiesCloud by ludoViewModel.repository.loginActivitiesCloud.collectAsState()
                                 val cloudPaymentOrders by ludoViewModel.repository.cloudPaymentOrders.collectAsState()
                                 val cloudSyncError by ludoViewModel.repository.cloudSyncError.collectAsState()
+                                val storeProducts by ludoViewModel.repository.storeProducts.collectAsState()
+                                val priceHistory by ludoViewModel.repository.priceHistory.collectAsState()
+                                val adSettings by ludoViewModel.repository.adSettings.collectAsState()
+                                val ownerActions by ludoViewModel.repository.ownerActions.collectAsState()
 
                                 val playerChatMessages by ludoViewModel.playerChatMessages.collectAsState()
                                 val playerAiState by ludoViewModel.playerAiState.collectAsState()
@@ -246,11 +250,18 @@ class MainActivity : ComponentActivity() {
                                         ) {
                                             composable("home") {
                                                 val readyMissions = missions.count { it.isCompleted && !it.isClaimed }
+                                                val homeMonetag = remember(adSettings, appSettings.adsEnabled) {
+                                                    ludoViewModel.getMonetagPlacementConfig(com.example.model.MonetagPlacement.HOME)
+                                                }
                                                 HomeScreen(
                                                     userProfile = userProfile,
                                                     appSettings = appSettings,
                                                     canFreeSpinToday = ludoViewModel.repository.canFreeSpinToday,
                                                     readyMissionsCount = readyMissions,
+                                                    monetagConfig = homeMonetag,
+                                                    onMonetagTriggered = { pl, clicked, err ->
+                                                        ludoViewModel.recordMonetagTrigger(pl, clicked, err)
+                                                    },
                                                     onNavigate = { route ->
                                                         when (route) {
                                                             "game_mode_ai" -> navController.navigate("game_mode/ai")
@@ -402,8 +413,15 @@ class MainActivity : ComponentActivity() {
                                             }
 
                                             composable("lobby") {
+                                                val lobbyMonetag = remember(adSettings, appSettings.adsEnabled) {
+                                                    ludoViewModel.getMonetagPlacementConfig(com.example.model.MonetagPlacement.LOBBY)
+                                                }
                                                 LobbyScreen(
                                                     multiplayerManager = ludoViewModel.multiplayerManager,
+                                                    monetagConfig = lobbyMonetag,
+                                                    onMonetagTriggered = { pl, clicked, err ->
+                                                        ludoViewModel.recordMonetagTrigger(pl, clicked, err)
+                                                    },
                                                     onStartGame = { players ->
                                                         ludoViewModel.startNewGame(
                                                             mode = GameMode.ONLINE_MULTIPLAYER,
@@ -566,6 +584,9 @@ class MainActivity : ComponentActivity() {
                                             }
 
                                             composable("shop") {
+                                                val storeMonetag = remember(adSettings, appSettings.adsEnabled) {
+                                                    ludoViewModel.getMonetagPlacementConfig(com.example.model.MonetagPlacement.STORE)
+                                                }
                                                 ShopScreen(
                                                     shopItems = shopItems,
                                                     premiumPackages = premiumPackages,
@@ -579,6 +600,10 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                     onAuthenticateAdmin = { pass ->
                                                         ludoViewModel.repository.authenticateAdmin(pass)
+                                                    },
+                                                    monetagConfig = storeMonetag,
+                                                    onMonetagTriggered = { pl, clicked, err ->
+                                                        ludoViewModel.recordMonetagTrigger(pl, clicked, err)
                                                     },
                                                     onBuyOrEquip = { item ->
                                                         if (item.isUnlocked) {
@@ -596,6 +621,9 @@ class MainActivity : ComponentActivity() {
                                                     onSubmitManualBdtOrder = { pkg, method, senderNum, trxId ->
                                                         ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, senderNum, trxId)
                                                     },
+                                                    onSubmitManualBdtOrderValidated = { pkg, method, senderNum, trxId ->
+                                                        ludoViewModel.repository.submitManualBdtPaymentOrderValidated(pkg, method, senderNum, trxId)
+                                                    },
                                                     onNavigateToAdmin = {
                                                         navController.navigate("admin_panel")
                                                     },
@@ -604,6 +632,9 @@ class MainActivity : ComponentActivity() {
                                             }
 
                                             composable("shop_paid_plans") {
+                                                val storeMonetag = remember(adSettings, appSettings.adsEnabled) {
+                                                    ludoViewModel.getMonetagPlacementConfig(com.example.model.MonetagPlacement.STORE)
+                                                }
                                                 ShopScreen(
                                                     shopItems = shopItems,
                                                     premiumPackages = premiumPackages,
@@ -620,6 +651,10 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                     initialMainTab = ShopMainTab.BKASH_STORE,
                                                     initialPremiumCategory = PremiumCategory.PAID_PLANS,
+                                                    monetagConfig = storeMonetag,
+                                                    onMonetagTriggered = { pl, clicked, err ->
+                                                        ludoViewModel.recordMonetagTrigger(pl, clicked, err)
+                                                    },
                                                     onBuyOrEquip = { item ->
                                                         if (item.isUnlocked) {
                                                             ludoViewModel.repository.equipShopItem(item)
@@ -636,6 +671,9 @@ class MainActivity : ComponentActivity() {
                                                     onSubmitManualBdtOrder = { pkg, method, senderNum, trxId ->
                                                         ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, senderNum, trxId)
                                                     },
+                                                    onSubmitManualBdtOrderValidated = { pkg, method, senderNum, trxId ->
+                                                        ludoViewModel.repository.submitManualBdtPaymentOrderValidated(pkg, method, senderNum, trxId)
+                                                    },
                                                     onNavigateToAdmin = {
                                                         navController.navigate("admin_panel")
                                                     },
@@ -646,6 +684,8 @@ class MainActivity : ComponentActivity() {
                                             composable("admin_panel") {
                                                 AdminPanelScreen(
                                                     currentUserRole = effectiveRole,
+                                                    currentUserEmail = activeUser.email.orEmpty(),
+                                                    currentUserUid = activeUser.uid,
                                                     isEmailVerified = activeUser.isEmailVerified,
                                                     mfaVerifiedThisSession = mfaVerifiedThisSession,
                                                     onMfaVerified = { verified ->
@@ -678,6 +718,43 @@ class MainActivity : ComponentActivity() {
                                                     matchAuthorityService = ludoViewModel.repository.matchAuthorityService,
                                                     suspiciousEvents = suspiciousEvents,
                                                     playerRiskProfiles = playerRiskProfiles,
+                                                    storeProducts = storeProducts,
+                                                    priceHistory = priceHistory,
+                                                    adSettings = adSettings,
+                                                    ownerActions = ownerActions,
+                                                    onToggleRoomOwnerControl = { rid, enabled ->
+                                                        ludoViewModel.toggleRoomOwnerControl(rid, enabled)
+                                                    },
+                                                    onOwnerAssignColorAndUid = { rid, seat, color, uid, name ->
+                                                        ludoViewModel.ownerAssignPlayerColorAndUid(rid, seat, color, uid, name)
+                                                    },
+                                                    onOwnerApplyDiceControl = { rid, forced, queue, rep, repCount, prob ->
+                                                        ludoViewModel.ownerApplyDiceControl(rid, forced, queue, rep, repCount, prob)
+                                                    },
+                                                    onOwnerSetNextTurn = { rid, seat ->
+                                                        ludoViewModel.ownerSetNextTurn(rid, seat)
+                                                    },
+                                                    onOwnerControlToken = { rid, seat, tokId, act, steps ->
+                                                        ludoViewModel.ownerControlToken(rid, seat, tokId, act, steps)
+                                                    },
+                                                    onOwnerDeclareModifiedWinner = { rid, seat, reason ->
+                                                        ludoViewModel.ownerDeclareModifiedWinner(rid, seat, reason)
+                                                    },
+                                                    onOwnerUpsertStoreProduct = { prod ->
+                                                        ludoViewModel.ownerUpsertStoreProduct(prod)
+                                                    },
+                                                    onOwnerUpdateProductPrice = { pid, np, ns, ds, de, act, av, reason ->
+                                                        ludoViewModel.ownerUpdateProductPrice(pid, np, ns, ds, de, act, av, reason)
+                                                    },
+                                                    onOwnerRestoreProductPrice = { hist ->
+                                                        ludoViewModel.ownerRestoreProductPrice(hist)
+                                                    },
+                                                    onOwnerDeleteStoreProduct = { pid ->
+                                                        ludoViewModel.ownerDeleteStoreProduct(pid)
+                                                    },
+                                                    onOwnerSaveMonetagSetting = { setting ->
+                                                        ludoViewModel.ownerSaveMonetagSetting(setting)
+                                                    },
                                                     onReviewSuspiciousActivity = { eventId, decision, note ->
                                                         ludoViewModel.repository.reviewSuspiciousActivity(
                                                             eventId = eventId,

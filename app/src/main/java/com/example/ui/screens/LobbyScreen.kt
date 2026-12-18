@@ -22,9 +22,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AdSettingRecord
+import com.example.model.MonetagPlacement
 import com.example.model.Player
 import com.example.multiplayer.MultiplayerManager
 import com.example.ui.components.GamingButton
+import com.example.ui.components.MonetagAdSlotBanner
 import com.example.ui.components.StaggeredEntrance
 import com.example.ui.components.VectorCoinIcon
 import com.example.ui.components.VectorCrownIcon
@@ -33,6 +36,8 @@ import com.example.ui.theme.*
 @Composable
 fun LobbyScreen(
     multiplayerManager: MultiplayerManager,
+    monetagConfig: AdSettingRecord? = null,
+    onMonetagTriggered: (MonetagPlacement, Boolean, String?) -> Unit = { _, _, _ -> },
     onStartGame: (List<Player>) -> Unit,
     onLeaveLobby: () -> Unit,
     modifier: Modifier = Modifier
@@ -254,18 +259,26 @@ fun LobbyScreen(
             )
         }
 
-        // Host Start Button
-        GamingButton(
-            text = "START MATCH (${roomState.players.size} Players)",
-            icon = "GAME",
-            onClick = {
-                onStartGame(roomState.players)
-            },
-            enabled = roomState.players.isNotEmpty(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
-            testTag = "lobby_start_match_btn"
-        )
+        // Host Start Button + Optional Pre-Match Monetag Slot
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (monetagConfig != null) {
+                MonetagAdSlotBanner(
+                    config = monetagConfig,
+                    onTriggered = onMonetagTriggered
+                )
+            }
+            GamingButton(
+                text = "START MATCH (${roomState.players.size} Players)",
+                icon = "GAME",
+                onClick = {
+                    onStartGame(roomState.players)
+                },
+                enabled = roomState.players.isNotEmpty(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp),
+                testTag = "lobby_start_match_btn"
+            )
+        }
     }
 }

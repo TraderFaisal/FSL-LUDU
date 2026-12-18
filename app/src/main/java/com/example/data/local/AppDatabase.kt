@@ -122,7 +122,9 @@ data class MatchRoomEntity(
     val winnerVerificationPayload: String = "",
     val riskScore: Int = 0,
     val suspiciousCount: Int = 0,
-    val cancellationReason: String? = null
+    val cancellationReason: String? = null,
+    val isOwnerControlled: Boolean = false,
+    val diceProbabilityPayload: String = ""
 )
 
 @Entity(
@@ -193,6 +195,108 @@ data class SuspiciousActivityEntity(
     val reviewStatus: String,
     val reviewedBy: String = "",
     val reviewNote: String = "",
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "store_products",
+    indices = [
+        Index(value = ["category"]),
+        Index(value = ["isActive"]),
+        Index(value = ["displayOrder"])
+    ]
+)
+data class StoreProductEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val description: String,
+    val category: String,
+    val priceCoins: Int = 0,
+    val priceGems: Int = 0,
+    val basePriceBdt: Int = 0,
+    val currentPrice: Int = 0,
+    val salePrice: Int? = null,
+    val discountPercent: Int = 0,
+    val discountStartMs: Long = 0L,
+    val discountEndMs: Long = 0L,
+    val minAllowedPrice: Int = 0,
+    val maxAllowedPrice: Int = 50000,
+    val currency: String = "BDT",
+    val isActive: Boolean = true,
+    val availability: String = "ACTIVE",
+    val displayOrder: Int = 0,
+    val stockCount: Int = -1,
+    val imageUrl: String = "",
+    val iconKey: String = "GIFT",
+    val rewardCoins: Int = 0,
+    val rewardGems: Int = 0,
+    val rewardPowerUpsCount: Int = 0,
+    val vipDays: Int = 0,
+    val unlockAllItems: Boolean = false,
+    val linkedShopItemId: String? = null,
+    val linkedPackageId: String? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "product_price_history",
+    indices = [
+        Index(value = ["productId"]),
+        Index(value = ["timestampMs"])
+    ]
+)
+data class ProductPriceHistoryEntity(
+    @PrimaryKey val id: String,
+    val productId: String,
+    val productName: String,
+    val previousPrice: Int,
+    val newPrice: Int,
+    val previousSalePrice: Int? = null,
+    val newSalePrice: Int? = null,
+    val changedByUid: String,
+    val reason: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "ad_settings",
+    indices = [
+        Index(value = ["placementName"]),
+        Index(value = ["enabled"])
+    ]
+)
+data class AdSettingEntity(
+    @PrimaryKey val id: String,
+    val provider: String = "MONETAG",
+    val placementName: String,
+    val enabled: Boolean = false,
+    val zoneId: String = "",
+    val directLinkUrl: String = "",
+    val cooldownSeconds: Int = 120,
+    val maxPerSession: Int = 4,
+    val testMode: Boolean = false,
+    val status: String = "INACTIVE",
+    val updatedByUid: String = "",
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "owner_actions",
+    indices = [
+        Index(value = ["action"]),
+        Index(value = ["roomId"]),
+        Index(value = ["timestampMs"])
+    ]
+)
+data class OwnerActionEntity(
+    @PrimaryKey val id: String,
+    val ownerUid: String,
+    val ownerEmail: String,
+    val action: String,
+    val targetType: String,
+    val targetId: String,
+    val roomId: String? = null,
+    val details: String,
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -304,6 +408,57 @@ interface SuspiciousActivityDao {
     suspend fun upsertEvent(event: SuspiciousActivityEntity)
 }
 
+@Dao
+interface StoreProductDao {
+    @Query("SELECT * FROM store_products ORDER BY displayOrder ASC, name ASC")
+    fun getAllProducts(): Flow<List<StoreProductEntity>>
+
+    @Query("SELECT * FROM store_products ORDER BY displayOrder ASC, name ASC")
+    suspend fun getAllProductsOnce(): List<StoreProductEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProduct(product: StoreProductEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(products: List<StoreProductEntity>)
+
+    @Query("DELETE FROM store_products WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
+@Dao
+interface ProductPriceHistoryDao {
+    @Query("SELECT * FROM product_price_history ORDER BY timestampMs DESC LIMIT 200")
+    fun getRecentPriceHistory(): Flow<List<ProductPriceHistoryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHistory(record: ProductPriceHistoryEntity)
+}
+
+@Dao
+interface AdSettingDao {
+    @Query("SELECT * FROM ad_settings ORDER BY placementName ASC")
+    fun getAllAdSettings(): Flow<List<AdSettingEntity>>
+
+    @Query("SELECT * FROM ad_settings ORDER BY placementName ASC")
+    suspend fun getAllAdSettingsOnce(): List<AdSettingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSetting(setting: AdSettingEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(settings: List<AdSettingEntity>)
+}
+
+@Dao
+interface OwnerActionDao {
+    @Query("SELECT * FROM owner_actions ORDER BY timestampMs DESC LIMIT 250")
+    fun getRecentActions(): Flow<List<OwnerActionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAction(action: OwnerActionEntity)
+}
+
 @Database(
     entities = [
         UserProfileEntity::class,
@@ -314,9 +469,13 @@ interface SuspiciousActivityDao {
         MatchRoomEntity::class,
         MatchEventEntity::class,
         AdminAuditLogEntity::class,
-        SuspiciousActivityEntity::class
+        SuspiciousActivityEntity::class,
+        StoreProductEntity::class,
+        ProductPriceHistoryEntity::class,
+        AdSettingEntity::class,
+        OwnerActionEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -329,6 +488,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun matchEventDao(): MatchEventDao
     abstract fun adminAuditDao(): AdminAuditDao
     abstract fun suspiciousActivityDao(): SuspiciousActivityDao
+    abstract fun storeProductDao(): StoreProductDao
+    abstract fun productPriceHistoryDao(): ProductPriceHistoryDao
+    abstract fun adSettingDao(): AdSettingDao
+    abstract fun ownerActionDao(): OwnerActionDao
 
     companion object {
         val MIGRATION_2_3 = object : Migration(2, 3) {
@@ -453,6 +616,111 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_suspicious_events_playerId ON suspicious_events(playerId)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_suspicious_events_reviewStatus ON suspicious_events(reviewStatus)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_suspicious_events_timestampMs ON suspicious_events(timestampMs)")
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE match_rooms ADD COLUMN isOwnerControlled INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE match_rooms ADD COLUMN diceProbabilityPayload TEXT NOT NULL DEFAULT ''")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS store_products (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        priceCoins INTEGER NOT NULL DEFAULT 0,
+                        priceGems INTEGER NOT NULL DEFAULT 0,
+                        basePriceBdt INTEGER NOT NULL DEFAULT 0,
+                        currentPrice INTEGER NOT NULL DEFAULT 0,
+                        salePrice INTEGER,
+                        discountPercent INTEGER NOT NULL DEFAULT 0,
+                        discountStartMs INTEGER NOT NULL DEFAULT 0,
+                        discountEndMs INTEGER NOT NULL DEFAULT 0,
+                        minAllowedPrice INTEGER NOT NULL DEFAULT 0,
+                        maxAllowedPrice INTEGER NOT NULL DEFAULT 50000,
+                        currency TEXT NOT NULL DEFAULT 'BDT',
+                        isActive INTEGER NOT NULL DEFAULT 1,
+                        availability TEXT NOT NULL DEFAULT 'ACTIVE',
+                        displayOrder INTEGER NOT NULL DEFAULT 0,
+                        stockCount INTEGER NOT NULL DEFAULT -1,
+                        imageUrl TEXT NOT NULL DEFAULT '',
+                        iconKey TEXT NOT NULL DEFAULT 'GIFT',
+                        rewardCoins INTEGER NOT NULL DEFAULT 0,
+                        rewardGems INTEGER NOT NULL DEFAULT 0,
+                        rewardPowerUpsCount INTEGER NOT NULL DEFAULT 0,
+                        vipDays INTEGER NOT NULL DEFAULT 0,
+                        unlockAllItems INTEGER NOT NULL DEFAULT 0,
+                        linkedShopItemId TEXT,
+                        linkedPackageId TEXT,
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_store_products_category ON store_products(category)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_store_products_isActive ON store_products(isActive)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_store_products_displayOrder ON store_products(displayOrder)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS product_price_history (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        productId TEXT NOT NULL,
+                        productName TEXT NOT NULL,
+                        previousPrice INTEGER NOT NULL,
+                        newPrice INTEGER NOT NULL,
+                        previousSalePrice INTEGER,
+                        newSalePrice INTEGER,
+                        changedByUid TEXT NOT NULL,
+                        reason TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_product_price_history_productId ON product_price_history(productId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_product_price_history_timestampMs ON product_price_history(timestampMs)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS ad_settings (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        provider TEXT NOT NULL DEFAULT 'MONETAG',
+                        placementName TEXT NOT NULL,
+                        enabled INTEGER NOT NULL DEFAULT 0,
+                        zoneId TEXT NOT NULL DEFAULT '',
+                        directLinkUrl TEXT NOT NULL DEFAULT '',
+                        cooldownSeconds INTEGER NOT NULL DEFAULT 120,
+                        maxPerSession INTEGER NOT NULL DEFAULT 4,
+                        testMode INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'INACTIVE',
+                        updatedByUid TEXT NOT NULL DEFAULT '',
+                        updatedAtMs INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ad_settings_placementName ON ad_settings(placementName)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_ad_settings_enabled ON ad_settings(enabled)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS owner_actions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        ownerUid TEXT NOT NULL,
+                        ownerEmail TEXT NOT NULL,
+                        action TEXT NOT NULL,
+                        targetType TEXT NOT NULL,
+                        targetId TEXT NOT NULL,
+                        roomId TEXT,
+                        details TEXT NOT NULL,
+                        timestampMs INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_owner_actions_action ON owner_actions(action)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_owner_actions_roomId ON owner_actions(roomId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_owner_actions_timestampMs ON owner_actions(timestampMs)")
             }
         }
     }

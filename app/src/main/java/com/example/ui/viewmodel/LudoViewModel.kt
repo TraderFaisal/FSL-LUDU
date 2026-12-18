@@ -1465,4 +1465,213 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    // ================= Ultimate Owner Admin Panel Controls =================
+
+    private fun handleOwnerResultMessage(res: AdminActionResult<*>, fallbackOk: String) {
+        _supportActionFeedback.value = when (res) {
+            is AdminActionResult.Success -> res.message ?: fallbackOk
+            is AdminActionResult.Rejected -> res.reason
+            is AdminActionResult.Unauthorized -> res.reason
+            is AdminActionResult.RateLimited -> res.reason
+        }
+    }
+
+    fun toggleRoomOwnerControl(roomId: String, enabled: Boolean) {
+        val token = repository.adminAuthService.getActiveSessionTokenOrNull()
+        viewModelScope.launch {
+            val res = repository.matchAuthorityService.setRoomOwnerControlled(token, roomId, enabled)
+            if (res is AdminActionResult.Success) {
+                repository.recordOwnerAction(
+                    action = if (enabled) "ENABLE_OWNER_CONTROL" else "DISABLE_OWNER_CONTROL",
+                    targetType = "ROOM",
+                    targetId = roomId,
+                    roomId = roomId,
+                    details = "Owner Control=${enabled}"
+                )
+            }
+            handleOwnerResultMessage(res, "Updated Owner Control state.")
+        }
+    }
+
+    fun ownerAssignPlayerColorAndUid(
+        roomId: String,
+        seatIndex: Int,
+        newColor: PlayerColor,
+        newUid: String?,
+        newName: String?
+    ) {
+        val token = repository.adminAuthService.getActiveSessionTokenOrNull()
+        viewModelScope.launch {
+            val res = repository.matchAuthorityService.assignPlayerColorAndUid(
+                sessionToken = token,
+                roomId = roomId,
+                seatIndex = seatIndex,
+                newColor = newColor,
+                newUid = newUid,
+                newName = newName
+            )
+            if (res is AdminActionResult.Success) {
+                repository.recordOwnerAction(
+                    action = "ASSIGN_COLOR_UID",
+                    targetType = "COLOR",
+                    targetId = "$roomId#$seatIndex",
+                    roomId = roomId,
+                    details = "Seat #${seatIndex + 1} -> ${newColor.title} (uid=${newUid ?: "unchanged"}, name=${newName ?: "unchanged"})"
+                )
+            }
+            handleOwnerResultMessage(res, "Player color & UID updated.")
+        }
+    }
+
+    fun ownerApplyDiceControl(
+        roomId: String,
+        forcedNextDice: Int?,
+        sequenceQueue: List<Int>,
+        repeatTarget: Int?,
+        repeatCount: Int,
+        probabilityConfig: DiceProbabilityConfig?
+    ) {
+        val token = repository.adminAuthService.getActiveSessionTokenOrNull()
+        viewModelScope.launch {
+            val res = repository.matchAuthorityService.setOwnerDiceControl(
+                sessionToken = token,
+                roomId = roomId,
+                forcedNextDice = forcedNextDice,
+                sequenceQueue = sequenceQueue,
+                repeatTarget = repeatTarget,
+                repeatCount = repeatCount,
+                probabilityConfig = probabilityConfig
+            )
+            if (res is AdminActionResult.Success) {
+                repository.recordOwnerAction(
+                    action = "APPLY_DICE_CONTROL",
+                    targetType = "DICE",
+                    targetId = roomId,
+                    roomId = roomId,
+                    details = res.data.diceControlSummary.ifBlank { "Cleared dice controls" }
+                )
+            }
+            handleOwnerResultMessage(res, "Dice control applied.")
+        }
+    }
+
+    fun ownerSetNextTurn(roomId: String, seatIndex: Int) {
+        val token = repository.adminAuthService.getActiveSessionTokenOrNull()
+        viewModelScope.launch {
+            val res = repository.matchAuthorityService.setNextTurnOwner(token, roomId, seatIndex)
+            if (res is AdminActionResult.Success) {
+                repository.recordOwnerAction(
+                    action = "SET_NEXT_TURN",
+                    targetType = "ROOM",
+                    targetId = "$roomId#$seatIndex",
+                    roomId = roomId,
+                    details = res.data.bannerMessage ?: "Turn updated"
+                )
+            }
+            handleOwnerResultMessage(res, "Turn owner updated.")
+        }
+    }
+
+    fun ownerControlToken(
+        roomId: String,
+        seatIndex: Int,
+        tokenId: Int,
+        action: OwnerTokenControlAction,
+        moveSteps: Int = 1
+    ) {
+        val token = repository.adminAuthService.getActiveSessionTokenOrNull()
+        viewModelScope.launch {
+            val res = repository.matchAuthorityService.controlTokenState(
+                sessionToken = token,
+                roomId = roomId,
+                seatIndex = seatIndex,
+                tokenId = tokenId,
+                action = action,
+                moveSteps = moveSteps
+            )
+            if (res is AdminActionResult.Success) {
+                repository.recordOwnerAction(
+                    action = "TOKEN_${action.name}",
+                    targetType = "ROOM",
+                    targetId = "$roomId#$seatIndex#$tokenId",
+                    roomId = roomId,
+                    details = res.data.bannerMessage ?: action.label
+                )
+            }
+            handleOwnerResultMessage(res, "Token updated.")
+        }
+    }
+
+    fun ownerDeclareModifiedWinner(roomId: String, winnerSeatIndex: Int, reason: String) {
+        val token = repository.adminAuthService.getActiveSessionTokenOrNull()
+        viewModelScope.launch {
+            val res = repository.matchAuthorityService.setOwnerModifiedWinner(
+                sessionToken = token,
+                roomId = roomId,
+                winnerSeatIndex = winnerSeatIndex,
+                reason = reason
+            )
+            if (res is AdminActionResult.Success) {
+                repository.recordOwnerAction(
+                    action = "DECLARE_OWNER_MODIFIED_WINNER",
+                    targetType = "WINNER",
+                    targetId = roomId,
+                    roomId = roomId,
+                    details = "${res.data.winnerSummary} ($reason)"
+                )
+            }
+            handleOwnerResultMessage(res, "Winner recorded as Owner-Modified.")
+        }
+    }
+
+    fun ownerUpsertStoreProduct(product: StoreProduct) {
+        val res = repository.upsertStoreProduct(product)
+        handleOwnerResultMessage(res, "Store product saved.")
+    }
+
+    fun ownerUpdateProductPrice(
+        productId: String,
+        newPrice: Int,
+        newSalePrice: Int?,
+        discountStartMs: Long,
+        discountEndMs: Long,
+        isActive: Boolean,
+        availability: ProductAvailability,
+        reason: String
+    ) {
+        val res = repository.updateStoreProductPrice(
+            productId = productId,
+            newPrice = newPrice,
+            newSalePrice = newSalePrice,
+            discountStartMs = discountStartMs,
+            discountEndMs = discountEndMs,
+            isActive = isActive,
+            availability = availability,
+            reason = reason
+        )
+        handleOwnerResultMessage(res, "Price updated.")
+    }
+
+    fun ownerRestoreProductPrice(historyRecord: ProductPriceHistoryRecord) {
+        val res = repository.restorePreviousProductPrice(historyRecord)
+        handleOwnerResultMessage(res, "Previous price restored.")
+    }
+
+    fun ownerDeleteStoreProduct(productId: String) {
+        val res = repository.deleteStoreProduct(productId)
+        handleOwnerResultMessage(res, "Product removed.")
+    }
+
+    fun ownerSaveMonetagSetting(setting: AdSettingRecord) {
+        val res = repository.saveMonetagPlacement(setting)
+        handleOwnerResultMessage(res, "Monetag setting saved.")
+    }
+
+    fun getMonetagPlacementConfig(placement: MonetagPlacement): AdSettingRecord? =
+        repository.getMonetagPlacementConfig(placement)
+
+    fun recordMonetagTrigger(placement: MonetagPlacement, clicked: Boolean, errorMessage: String? = null) {
+        repository.recordMonetagTrigger(placement, clicked, errorMessage)
+    }
 }

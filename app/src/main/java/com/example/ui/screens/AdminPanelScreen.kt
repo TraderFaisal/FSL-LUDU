@@ -52,21 +52,27 @@ private val CardBorder = Color(0xFF334155)
 
 enum class AdminSection(val title: String, val icon: String) {
     OVERVIEW("Overview", "STATS"),
-    LUDO_ROOMS("Rooms Dir", "BOARD"),
+    LUDO_ROOMS("Match Control", "BOARD"),
     ROOM_SEARCH("Room Search", "TARGET"),
     ROOM_DETAILS("Room Details", "GAME"),
     LIVE_MONITOR("Live Monitor", "FIRE"),
+    DICE_CONTROL("Dice Control", "DICE"),
+    COLOR_CONTROL("Color & UID", "FX"),
+    WINNER_MGMT("Winner Mgmt", "TROPHY"),
     MATCH_HISTORY("Match Audit", "HISTORY"),
     DICE_ANALYTICS("Dice Engine", "DICE"),
     ANTI_CHEAT("Anti-Cheat", "SHIELD"),
     TEST_LAB("Test Lab", "BOLT"),
     USERS("Users", "CROWN"),
-    MATCH_RULES("Match Rules", "TROPHY"),
+    STORE_MGMT("Store Products", "GIFT"),
+    PRICE_MGMT("Price Editor", "COIN"),
     ORDERS("Orders", "HISTORY"),
+    MONETAG_ADS("Monetag Ads", "GEM"),
     AI_CONTROL("AI Control", "FIRE"),
+    GOOGLE_AUTH("Google Auth", "SHIELD"),
     DATABASE("Database", "GAME"),
     ANALYTICS("Analytics", "STAR"),
-    ADS("Ads", "GEM"),
+    MATCH_RULES("Match Rules", "TROPHY"),
     APP_SETTINGS("App Settings", "FX"),
     ECONOMY("Economy", "COIN"),
     NOTIFICATIONS("Alerts", "CHAT"),
@@ -80,6 +86,8 @@ enum class AdminSection(val title: String, val icon: String) {
 @Composable
 fun AdminPanelScreen(
     currentUserRole: UserRole,
+    currentUserEmail: String = "",
+    currentUserUid: String = "",
     isEmailVerified: Boolean,
     mfaVerifiedThisSession: Boolean,
     onMfaVerified: (Boolean) -> Unit,
@@ -110,6 +118,21 @@ fun AdminPanelScreen(
     matchAuthorityService: MatchAuthorityService,
     suspiciousEvents: List<SuspiciousActivityEvent> = emptyList(),
     playerRiskProfiles: List<PlayerRiskProfile> = emptyList(),
+    storeProducts: List<StoreProduct> = emptyList(),
+    priceHistory: List<ProductPriceHistoryRecord> = emptyList(),
+    adSettings: List<AdSettingRecord> = emptyList(),
+    ownerActions: List<OwnerActionAuditRecord> = emptyList(),
+    onToggleRoomOwnerControl: (String, Boolean) -> Unit = { _, _ -> },
+    onOwnerAssignColorAndUid: (String, Int, PlayerColor, String?, String?) -> Unit = { _, _, _, _, _ -> },
+    onOwnerApplyDiceControl: (String, Int?, List<Int>, Int?, Int, DiceProbabilityConfig?) -> Unit = { _, _, _, _, _, _ -> },
+    onOwnerSetNextTurn: (String, Int) -> Unit = { _, _ -> },
+    onOwnerControlToken: (String, Int, Int, OwnerTokenControlAction, Int) -> Unit = { _, _, _, _, _ -> },
+    onOwnerDeclareModifiedWinner: (String, Int, String) -> Unit = { _, _, _ -> },
+    onOwnerUpsertStoreProduct: (StoreProduct) -> Unit = {},
+    onOwnerUpdateProductPrice: (String, Int, Int?, Long, Long, Boolean, ProductAvailability, String) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onOwnerRestoreProductPrice: (ProductPriceHistoryRecord) -> Unit = {},
+    onOwnerDeleteStoreProduct: (String) -> Unit = {},
+    onOwnerSaveMonetagSetting: (AdSettingRecord) -> Unit = {},
     onReviewSuspiciousActivity: (String, SuspiciousReviewStatus, String) -> AdminActionResult<SuspiciousActivityEvent> = { _, _, _ ->
         AdminActionResult.Rejected("Anti-cheat review unavailable")
     },
@@ -288,7 +311,7 @@ fun AdminPanelScreen(
                     Column {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = "Admin Control Center",
+                                text = "Owner Admin Center",
                                 color = TextWhite,
                                 fontSize = 17.sp,
                                 fontFamily = DisplayFontFamily,
@@ -298,13 +321,13 @@ fun AdminPanelScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(BkashPink.copy(alpha = 0.2f))
-                                    .border(1.dp, BkashPink, RoundedCornerShape(4.dp))
+                                    .background(NeonGreenPrimary.copy(alpha = 0.2f))
+                                    .border(1.dp, NeonGreenPrimary, RoundedCornerShape(4.dp))
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text(
                                     text = currentUserRole.title.uppercase(),
-                                    color = BkashPink,
+                                    color = NeonGreenGlow,
                                     fontSize = 9.sp,
                                     fontFamily = MonoFontFamily,
                                     fontWeight = FontWeight.Bold
@@ -312,7 +335,7 @@ fun AdminPanelScreen(
                             }
                         }
                         Text(
-                            text = "RBAC • Cloud Firestore • Firebase AI • bKash Store",
+                            text = "Match Control • Store & Pricing • Monetag • Firestore • AI",
                             color = TextMuted,
                             fontSize = 11.sp
                         )
@@ -361,8 +384,8 @@ fun AdminPanelScreen(
                             .width(210.dp)
                             .fillMaxHeight()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceCard)
-                            .border(1.dp, SurfaceCardBorder, RoundedCornerShape(14.dp))
+                            .background(GlassSurfaceCard)
+                            .border(1.dp, GlassBorderGreen.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                             .padding(6.dp)
                     ) {
                         items(AdminSection.entries) { section ->
@@ -404,6 +427,10 @@ fun AdminPanelScreen(
                             selectedSection = selectedSection,
                             selectedRoomIdForDetails = selectedRoomIdForDetails,
                             currentUserRole = currentUserRole,
+                            currentUserEmail = currentUserEmail,
+                            currentUserUid = currentUserUid,
+                            isEmailVerified = isEmailVerified,
+                            mfaVerifiedThisSession = mfaVerifiedThisSession,
                             adminConfig = adminConfig,
                             appSettings = appSettings,
                             analyticsSummary = analyticsSummary,
@@ -429,6 +456,21 @@ fun AdminPanelScreen(
                             matchAuthorityService = matchAuthorityService,
                             suspiciousEvents = suspiciousEvents,
                             playerRiskProfiles = playerRiskProfiles,
+                            storeProducts = storeProducts,
+                            priceHistory = priceHistory,
+                            adSettings = adSettings,
+                            ownerActions = ownerActions,
+                            onToggleRoomOwnerControl = onToggleRoomOwnerControl,
+                            onOwnerAssignColorAndUid = onOwnerAssignColorAndUid,
+                            onOwnerApplyDiceControl = onOwnerApplyDiceControl,
+                            onOwnerSetNextTurn = onOwnerSetNextTurn,
+                            onOwnerControlToken = onOwnerControlToken,
+                            onOwnerDeclareModifiedWinner = onOwnerDeclareModifiedWinner,
+                            onOwnerUpsertStoreProduct = onOwnerUpsertStoreProduct,
+                            onOwnerUpdateProductPrice = onOwnerUpdateProductPrice,
+                            onOwnerRestoreProductPrice = onOwnerRestoreProductPrice,
+                            onOwnerDeleteStoreProduct = onOwnerDeleteStoreProduct,
+                            onOwnerSaveMonetagSetting = onOwnerSaveMonetagSetting,
                             onInspectRoom = { rid ->
                                 selectedRoomIdForDetails = rid
                                 selectedSection = AdminSection.ROOM_DETAILS
@@ -482,8 +524,8 @@ fun AdminPanelScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(SurfaceCard)
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                        .background(GlassSurfaceCard)
+                        .border(1.dp, GlassBorderGreen.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                         .horizontalScroll(rememberScrollState())
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -530,6 +572,10 @@ fun AdminPanelScreen(
                         selectedSection = selectedSection,
                         selectedRoomIdForDetails = selectedRoomIdForDetails,
                         currentUserRole = currentUserRole,
+                        currentUserEmail = currentUserEmail,
+                        currentUserUid = currentUserUid,
+                        isEmailVerified = isEmailVerified,
+                        mfaVerifiedThisSession = mfaVerifiedThisSession,
                         adminConfig = adminConfig,
                         appSettings = appSettings,
                         analyticsSummary = analyticsSummary,
@@ -555,6 +601,21 @@ fun AdminPanelScreen(
                         matchAuthorityService = matchAuthorityService,
                         suspiciousEvents = suspiciousEvents,
                         playerRiskProfiles = playerRiskProfiles,
+                        storeProducts = storeProducts,
+                        priceHistory = priceHistory,
+                        adSettings = adSettings,
+                        ownerActions = ownerActions,
+                        onToggleRoomOwnerControl = onToggleRoomOwnerControl,
+                        onOwnerAssignColorAndUid = onOwnerAssignColorAndUid,
+                        onOwnerApplyDiceControl = onOwnerApplyDiceControl,
+                        onOwnerSetNextTurn = onOwnerSetNextTurn,
+                        onOwnerControlToken = onOwnerControlToken,
+                        onOwnerDeclareModifiedWinner = onOwnerDeclareModifiedWinner,
+                        onOwnerUpsertStoreProduct = onOwnerUpsertStoreProduct,
+                        onOwnerUpdateProductPrice = onOwnerUpdateProductPrice,
+                        onOwnerRestoreProductPrice = onOwnerRestoreProductPrice,
+                        onOwnerDeleteStoreProduct = onOwnerDeleteStoreProduct,
+                        onOwnerSaveMonetagSetting = onOwnerSaveMonetagSetting,
                         onInspectRoom = { rid ->
                             selectedRoomIdForDetails = rid
                             selectedSection = AdminSection.ROOM_DETAILS
@@ -733,6 +794,10 @@ private fun AdminSectionContent(
     selectedSection: AdminSection,
     selectedRoomIdForDetails: String?,
     currentUserRole: UserRole,
+    currentUserEmail: String,
+    currentUserUid: String,
+    isEmailVerified: Boolean,
+    mfaVerifiedThisSession: Boolean,
     adminConfig: AdminConfig,
     appSettings: AppSettingsCloud,
     analyticsSummary: RealAnalyticsSummary,
@@ -758,6 +823,21 @@ private fun AdminSectionContent(
     matchAuthorityService: MatchAuthorityService,
     suspiciousEvents: List<SuspiciousActivityEvent>,
     playerRiskProfiles: List<PlayerRiskProfile>,
+    storeProducts: List<StoreProduct>,
+    priceHistory: List<ProductPriceHistoryRecord>,
+    adSettings: List<AdSettingRecord>,
+    ownerActions: List<OwnerActionAuditRecord>,
+    onToggleRoomOwnerControl: (String, Boolean) -> Unit,
+    onOwnerAssignColorAndUid: (String, Int, PlayerColor, String?, String?) -> Unit,
+    onOwnerApplyDiceControl: (String, Int?, List<Int>, Int?, Int, DiceProbabilityConfig?) -> Unit,
+    onOwnerSetNextTurn: (String, Int) -> Unit,
+    onOwnerControlToken: (String, Int, Int, OwnerTokenControlAction, Int) -> Unit,
+    onOwnerDeclareModifiedWinner: (String, Int, String) -> Unit,
+    onOwnerUpsertStoreProduct: (StoreProduct) -> Unit,
+    onOwnerUpdateProductPrice: (String, Int, Int?, Long, Long, Boolean, ProductAvailability, String) -> Unit,
+    onOwnerRestoreProductPrice: (ProductPriceHistoryRecord) -> Unit,
+    onOwnerDeleteStoreProduct: (String) -> Unit,
+    onOwnerSaveMonetagSetting: (AdSettingRecord) -> Unit,
     onInspectRoom: (String) -> Unit,
     onSelectRoomForDetails: (String) -> Unit,
     onReviewSuspiciousActivity: (String, SuspiciousReviewStatus, String) -> AdminActionResult<SuspiciousActivityEvent>,
@@ -797,6 +877,7 @@ private fun AdminSectionContent(
             cloudSyncError = cloudSyncError,
             recentCloudLogs = cloudAuditLogs,
             recentLocalLogs = auditLogs,
+            ownerActions = ownerActions,
             onQuickNavigate = { key ->
                 AdminSection.entries.firstOrNull { it.name == key }?.let(onSelectSection)
             }
@@ -883,6 +964,44 @@ private fun AdminSectionContent(
             onConfirmPublishAnnouncement = onConfirmPublishAiAnnouncement,
             onClearDraft = onClearAiDraft
         )
+        AdminSection.DICE_CONTROL -> AdminDiceControlTab(
+            liveRooms = liveRooms,
+            ownerActions = ownerActions,
+            onToggleOwnerControl = onToggleRoomOwnerControl,
+            onApplyDiceControl = onOwnerApplyDiceControl
+        )
+        AdminSection.COLOR_CONTROL -> AdminColorControlTab(
+            liveRooms = liveRooms,
+            onAssignColorAndUid = onOwnerAssignColorAndUid,
+            onSetNextTurn = onOwnerSetNextTurn,
+            onControlToken = onOwnerControlToken
+        )
+        AdminSection.WINNER_MGMT -> AdminWinnerManagementTab(
+            liveRooms = liveRooms,
+            ownerActions = ownerActions,
+            onDeclareModifiedWinner = onOwnerDeclareModifiedWinner
+        )
+        AdminSection.STORE_MGMT -> AdminStoreManagementTab(
+            products = storeProducts,
+            orders = mergedOrders,
+            onUpsertProduct = onOwnerUpsertStoreProduct,
+            onDeleteProduct = onOwnerDeleteStoreProduct
+        )
+        AdminSection.PRICE_MGMT -> AdminProductPriceTab(
+            products = storeProducts,
+            priceHistory = priceHistory,
+            onUpdatePrice = onOwnerUpdateProductPrice,
+            onRestorePrice = onOwnerRestoreProductPrice
+        )
+        AdminSection.GOOGLE_AUTH -> AdminGoogleAuthTab(
+            userEmail = currentUserEmail,
+            userUid = currentUserUid,
+            isEmailVerified = isEmailVerified,
+            currentUserRole = currentUserRole,
+            mfaVerifiedThisSession = mfaVerifiedThisSession,
+            loginActivities = loginActivities,
+            onLogoutAdmin = onLogoutAdmin
+        )
         AdminSection.DATABASE -> AdminDatabaseSectionTab(
             usersCount = cloudUsers.size,
             adminsCount = adminRoles.size,
@@ -894,13 +1013,19 @@ private fun AdminSectionContent(
             aiUsageCount = cloudAiUsage.size,
             auditLogsCount = cloudAuditLogs.size,
             loginActivityCount = loginActivities.size,
+            storeProductsCount = storeProducts.size,
+            priceHistoryCount = priceHistory.size,
+            adSettingsCount = adSettings.size,
+            ownerActionsCount = ownerActions.size,
             cloudSyncError = cloudSyncError,
             onClearError = onClearCloudError
         )
         AdminSection.ANALYTICS -> AdminAnalyticsSectionTab(summary = analyticsSummary)
-        AdminSection.ADS -> AdminAdsManagementTab(
+        AdminSection.MONETAG_ADS -> AdminMonetagAdsTab(
             appSettings = appSettings,
-            onSaveAdsSettings = onSaveCloudAppSettings
+            adSettings = adSettings,
+            onToggleGlobalAds = { enabled -> onSaveCloudAppSettings(appSettings.copy(adsEnabled = enabled)) },
+            onSavePlacement = onOwnerSaveMonetagSetting
         )
         AdminSection.APP_SETTINGS -> AdminAppSettingsSectionTab(
             appSettings = appSettings,

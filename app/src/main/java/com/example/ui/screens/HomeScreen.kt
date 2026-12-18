@@ -33,7 +33,9 @@ import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import com.example.core.localization.LocalAppStrings
+import com.example.model.AdSettingRecord
 import com.example.model.AppSettingsCloud
+import com.example.model.MonetagPlacement
 import com.example.model.UserProfile
 import com.example.ui.components.*
 import com.example.ui.theme.*
@@ -44,6 +46,8 @@ fun HomeScreen(
     appSettings: AppSettingsCloud = AppSettingsCloud(),
     canFreeSpinToday: Boolean = false,
     readyMissionsCount: Int = 0,
+    monetagConfig: AdSettingRecord? = null,
+    onMonetagTriggered: (MonetagPlacement, Boolean, String?) -> Unit = { _, _, _ -> },
     onNavigate: (String) -> Unit,
     onPlayNow: () -> Unit,
     onOpenAiCoach: () -> Unit = {},
@@ -528,6 +532,14 @@ fun HomeScreen(
                         )
                     }
                 }
+            }
+
+            if (monetagConfig != null) {
+                MonetagAdSlotBanner(
+                    config = monetagConfig,
+                    onTriggered = onMonetagTriggered,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             Spacer(modifier = Modifier.height(4.dp))

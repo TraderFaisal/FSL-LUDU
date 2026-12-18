@@ -85,6 +85,7 @@
         "riskScore": { "type": "integer" },
         "suspiciousCount": { "type": "integer" },
         "reported": { "type": "boolean" },
+        "isOwnerControlled": { "type": "boolean" },
         "startedAtMs": { "type": "integer" },
         "lastActivityAtMs": { "type": "integer" },
         "endedAtMs": { "type": "integer" },
@@ -297,6 +298,97 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "eventType", "suspicious", "createdAt"]
+    },
+    "CloudStoreProduct": {
+      "title": "CloudStoreProduct",
+      "description": "Dynamic store product / BDT package synchronized with Owner Admin Store & Price Management.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "priceCoins": { "type": "integer" },
+        "priceGems": { "type": "integer" },
+        "basePriceBdt": { "type": "integer" },
+        "currentPrice": { "type": "integer" },
+        "salePrice": { "type": "integer" },
+        "discountPercent": { "type": "integer" },
+        "discountStartMs": { "type": "integer" },
+        "discountEndMs": { "type": "integer" },
+        "minAllowedPrice": { "type": "integer" },
+        "maxAllowedPrice": { "type": "integer" },
+        "currency": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "availability": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "OUT_OF_STOCK", "ARCHIVED"] },
+        "displayOrder": { "type": "integer" },
+        "stockCount": { "type": "integer" },
+        "imageUrl": { "type": "string" },
+        "iconKey": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "category", "currentPrice", "isActive", "availability", "createdAt"]
+    },
+    "CloudProductPriceHistory": {
+      "title": "CloudProductPriceHistory",
+      "description": "Immutable audit record of every product price change made by Owner/Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "previousPrice": { "type": "integer" },
+        "newPrice": { "type": "integer" },
+        "previousSalePrice": { "type": "integer" },
+        "newSalePrice": { "type": "integer" },
+        "changedByUid": { "type": "string" },
+        "reason": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "productId", "previousPrice", "newPrice", "changedByUid", "createdAt"]
+    },
+    "CloudAdSetting": {
+      "title": "CloudAdSetting",
+      "description": "Persistent Monetag ad placement configuration.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "provider": { "type": "string" },
+        "placement": { "type": "string", "enum": ["HOME", "LOBBY", "STORE", "MATCH_RESULT", "REWARD"] },
+        "enabled": { "type": "boolean" },
+        "zoneId": { "type": "string" },
+        "directLinkUrl": { "type": "string" },
+        "cooldownSeconds": { "type": "integer" },
+        "maxPerSession": { "type": "integer" },
+        "testMode": { "type": "boolean" },
+        "status": { "type": "string" },
+        "updatedByUid": { "type": "string" },
+        "updatedAtMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "provider", "placement", "enabled", "cooldownSeconds", "updatedByUid", "createdAt"]
+    },
+    "CloudOwnerAction": {
+      "title": "CloudOwnerAction",
+      "description": "Immutable audit log for explicit Owner Control actions (dice, color, token, winner, store, Monetag).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string" },
+        "targetId": { "type": "string" },
+        "roomId": { "type": "string" },
+        "details": { "type": "string" },
+        "timestampMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "action", "targetType", "targetId", "details", "createdAt"]
     }
   },
   "firestore": {
@@ -347,6 +439,22 @@
     "/suspicious_events/{eventId}": {
       "schema": { "$ref": "#/entities/CloudSuspiciousEvent" },
       "description": "Anti-cheat telemetry awaiting moderator/admin review."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/CloudStoreProduct" },
+      "description": "Store products and BDT packages."
+    },
+    "/product_price_history/{historyId}": {
+      "schema": { "$ref": "#/entities/CloudProductPriceHistory" },
+      "description": "Immutable store price audit history."
+    },
+    "/ad_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CloudAdSetting" },
+      "description": "Monetag placement settings."
+    },
+    "/owner_actions/{actionId}": {
+      "schema": { "$ref": "#/entities/CloudOwnerAction" },
+      "description": "Immutable Owner Admin Control actions audit."
     }
   }
 }

@@ -74,7 +74,9 @@ object WinnerVerificationEngine {
         stateHash: String,
         alreadyCompleted: Boolean,
         verifiedAtMs: Long,
-        requestedWinningTeamId: Int? = null
+        requestedWinningTeamId: Int? = null,
+        verificationStatus: MatchVerificationStatus = MatchVerificationStatus.VERIFIED,
+        customNotes: String? = null
     ): AdminActionResult<MatchVerificationRecord> {
         if (alreadyCompleted) {
             return AdminActionResult.Rejected("Duplicate win blocked: match $roomId is already verified as completed.")
@@ -137,8 +139,8 @@ object WinnerVerificationEngine {
                 completedTokensByPlayer = completedByPlayer,
                 totalDiceRolls = totalRolls,
                 matchDurationMs = durationMs.coerceAtLeast(0L),
-                verificationStatus = MatchVerificationStatus.VERIFIED,
-                verificationNotes = "Snake Ludo winner ${snakeWinner.name} verified at cell 100.",
+                verificationStatus = verificationStatus,
+                verificationNotes = customNotes ?: "Snake Ludo winner ${snakeWinner.name} verified at cell 100.",
                 stateHash = stateHash,
                 verifiedAtMs = verifiedAtMs
             )
@@ -167,8 +169,8 @@ object WinnerVerificationEngine {
                 completedTokensByPlayer = completedByPlayer,
                 totalDiceRolls = totalRolls,
                 matchDurationMs = durationMs.coerceAtLeast(0L),
-                verificationStatus = MatchVerificationStatus.VERIFIED,
-                verificationNotes = "Team $verifiedTeam verified under ${variant.title} rules (${players.size}P).",
+                verificationStatus = verificationStatus,
+                verificationNotes = customNotes ?: "Team $verifiedTeam verified under ${variant.title} rules (${players.size}P).",
                 stateHash = stateHash,
                 verifiedAtMs = verifiedAtMs
             )
@@ -188,8 +190,8 @@ object WinnerVerificationEngine {
             completedTokensByPlayer = completedByPlayer,
             totalDiceRolls = totalRolls,
             matchDurationMs = durationMs.coerceAtLeast(0L),
-            verificationStatus = MatchVerificationStatus.VERIFIED,
-            verificationNotes = "Winner ${soloWinner.name} verified (${soloWinner.finishedTokensCount} finished) under ${variant.title}.",
+            verificationStatus = verificationStatus,
+            verificationNotes = customNotes ?: "Winner ${soloWinner.name} verified (${soloWinner.finishedTokensCount} finished) under ${variant.title}.",
             stateHash = stateHash,
             verifiedAtMs = verifiedAtMs
         )

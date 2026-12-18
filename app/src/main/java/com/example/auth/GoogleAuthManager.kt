@@ -1,5 +1,6 @@
 package com.example.auth
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -9,7 +10,6 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
-import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -64,10 +64,8 @@ object GoogleAuthManager {
             onUnauthenticated()
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (e: Exception) {
-            Log.w(TAG, "Missing default_web_client_id for silent auto-sign-in", e)
+        val clientId = resolveDefaultWebClientId(context) ?: run {
+            Log.w(TAG, "Missing default_web_client_id for silent auto-sign-in")
             onUnauthenticated()
             return
         }
@@ -113,9 +111,7 @@ object GoogleAuthManager {
             onAuthError("Unable to launch Google Sign-In without an Activity context.")
             return
         }
-        val clientId = try {
-            context.getString(R.string.default_web_client_id)
-        } catch (e: Exception) {
+        val clientId = resolveDefaultWebClientId(context) ?: run {
             onAuthError("Google Sign-In configuration missing: default_web_client_id not found.")
             return
         }
@@ -198,5 +194,19 @@ object GoogleAuthManager {
             Log.e(TAG, "Account deletion failed", e)
             Result.failure(e)
         }
+    }
+
+    @SuppressLint("DiscouragedApi")
+    private fun resolveDefaultWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
     }
 }

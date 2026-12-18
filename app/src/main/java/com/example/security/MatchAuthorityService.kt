@@ -105,6 +105,11 @@ class MatchAuthorityService(
         var isTeamMode: Boolean = false,
         var winningTeamId: Int? = null,
         var forcedTestDice: Int? = null,
+        var isOwnerControlled: Boolean = false,
+        val diceSequenceQueue: MutableList<Int> = mutableListOf(),
+        var repeatRollTarget: Int? = null,
+        var repeatRemaining: Int = 0,
+        var diceProbabilityConfig: DiceProbabilityConfig = DiceProbabilityConfig(),
         var winnerVerification: MatchVerificationRecord? = null,
         val captureCounts: MutableMap<String, Int> = mutableMapOf(),
         val diceHistory: MutableList<DiceRollRecord> = mutableListOf(),
@@ -112,6 +117,22 @@ class MatchAuthorityService(
         val usedNonces: MutableSet<String> = mutableSetOf(),
         val mutex: Mutex = Mutex()
     )
+
+    private fun isOwnerControlPermittedLocked(room: InternalRoomState): Boolean =
+        room.environment != MatchEnvironment.PUBLIC_COMPETITIVE &&
+            (room.environment == MatchEnvironment.PRIVATE_TESTING ||
+                room.environment == MatchEnvironment.LOCAL_PASS_PLAY ||
+                room.isOwnerControlled)
+
+    private fun rollWeightedSecureDice(cfg: DiceProbabilityConfig): Int {
+        val sample = secureRandom.nextInt(100)
+        var cumulative = 0
+        for (face in 1..6) {
+            cumulative += cfg.weightFor(face)
+            if (sample < cumulative) return face
+        }
+        return 6
+    }
 
     fun hydratePersistedHistory(
         persistedRooms: List<AdminRoomSnapshot>,
@@ -158,10 +179,18 @@ class MatchAuthorityService(
         initialStatus: MatchStatus = MatchStatus.ACTIVE,
         adminSessionToken: String? = null,
         roomType: RoomType = RoomType.defaultFor(mode, environment),
-        preferredDisplayCode: String? = null
+        preferredDisplayCode: String? = null,
+        isOwnerControlled: Boolean = false
     ): AdminActionResult<CreatedRoomHandle> {
-        if (environment == MatchEnvironment.PRIVATE_TESTING || roomType == RoomType.PRIVATE_TEST) {
-            val authGate = authorizeWithEscalationLog(adminSessionToken, "CREATE_PRIVATE_TEST_ROOM", null)
+        if (environment == MatchEnvironment.PUBLIC_COMPETITIVE && isOwnerControlled) {
+            return AdminActionResult.Rejected("Public competitive matches cannot enable Owner Control mode.")
+        }
+        if (environment == MatchEnvironment.PRIVATE_TESTING || roomType == RoomType.PRIVATE_TEST || isOwnerControlled) {
+            val authGate = authorizeWithEscalationLog(
+                adminSessionToken,
+                if (isOwnerControlled) "CREATE_OWNER_CONTROLLED_ROOM" else "CREATE_PRIVATE_TEST_ROOM",
+                null
+            )
             authGate.asFailureOrNull()?.let { return it }
         }
 
@@ -191,7 +220,8 @@ class MatchAuthorityService(
             status = initialStatus,
             players = players,
             expectedRollNonce = initialNonce,
-            isTeamMode = isTeamMode
+            isTeamMode = isTeamMode,
+            isOwnerControlled = isOwnerControlled || environment == MatchEnvironment.PRIVATE_TESTING
         )
 
         internal.mutex.withLock {
@@ -434,17 +464,43 @@ class MatchAuthorityService(
             room.usedNonces.add(rollNonce)
             room.hasRolledThisStep = true
 
-            // Strictly isolate any forced test dice to PRIVATE_TESTING environment only!
-            val overrideDice = if (room.environment == MatchEnvironment.PRIVATE_TESTING) {
-                room.forcedTestDice?.takeIf { it in 1..6 }
-            } else {
-                null
-            }
-            if (overrideDice != null) {
-                room.forcedTestDice = null
-            }
+            // Strictly isolate any owner dice overrides / weighted distributions to non-public rooms only!
+            var overrideSourceLabel: String? = null
+            val overrideDice = if (isOwnerControlPermittedLocked(room)) {
+                val queued = room.diceSequenceQueue.firstOrNull()?.takeIf { it in 1..6 }
+                if (queued != null) {
+                    room.diceSequenceQueue.removeAt(0)
+                    overrideSourceLabel = "OWNER QUEUE"
+                    queued
+                } else {
+                    val forced = room.forcedTestDice?.takeIf { it in 1..6 }
+                    if (forced != null) {
+                        room.forcedTestDice = null
+                        overrideSourceLabel = "OWNER NEXT DICE"
+                        forced
+                    } else if (room.repeatRemaining > 0 && room.repeatRollTarget in 1..6) {
+                        val rep = room.repeatRollTarget!!
+                        room.repeatRemaining--
+                        if (room.repeatRemaining <= 0) room.repeatRollTarget = null
+                        overrideSourceLabel = "OWNER REPEAT (${room.repeatRemaining} left)"
+                        rep
+                    } else null
+                }
+            } else null
 
-            val rolledValue = overrideDice ?: (secureRandom.nextInt(6) + 1)
+            val usedWeightedProb = overrideDice == null &&
+                isOwnerControlPermittedLocked(room) &&
+                room.isOwnerControlled &&
+                !room.diceProbabilityConfig.isPaused &&
+                !room.diceProbabilityConfig.isUniform() &&
+                room.diceProbabilityConfig.isValid()
+
+            val rolledValue = when {
+                overrideDice != null -> overrideDice
+                usedWeightedProb -> rollWeightedSecureDice(room.diceProbabilityConfig)
+                else -> (secureRandom.nextInt(6) + 1)
+            }
+            val isControlledOutcome = overrideDice != null || usedWeightedProb
             room.totalRolls++
 
             room.players = room.players.mapIndexed { idx, p ->
@@ -461,12 +517,12 @@ class MatchAuthorityService(
                 actorColor = currentPlayer.color.name,
                 diceValue = rolledValue,
                 rollNonce = rollNonce,
-                details = if (overrideDice != null) {
-                    "PRIVATE TEST OVERRIDE: ${currentPlayer.name} rolled $rolledValue"
-                } else {
-                    "Server SecureRandom: ${currentPlayer.name} rolled $rolledValue"
+                details = when {
+                    overrideDice != null -> "${overrideSourceLabel ?: "OWNER OVERRIDE"}: ${currentPlayer.name} rolled $rolledValue"
+                    usedWeightedProb -> "OWNER WEIGHTED (${room.diceProbabilityConfig.presetName}): ${currentPlayer.name} rolled $rolledValue"
+                    else -> "Server SecureRandom: ${currentPlayer.name} rolled $rolledValue"
                 },
-                validationStatus = if (overrideDice != null) DiceValidationStatus.TEST_OVERRIDE.label else DiceValidationStatus.VERIFIED.label
+                validationStatus = if (isControlledOutcome) DiceValidationStatus.TEST_OVERRIDE.label else DiceValidationStatus.VERIFIED.label
             )
 
             val rollRecord = DiceRollRecord(
@@ -1585,6 +1641,489 @@ class MatchAuthorityService(
         return AdminActionResult.Success(packet, if (connected) "Player reconnected" else "Player disconnected")
     }
 
+    // ================= Owner Game Control System (Non-Public Rooms Only) =================
+
+    suspend fun setRoomOwnerControlled(
+        sessionToken: String?,
+        roomId: String,
+        enabled: Boolean
+    ): AdminActionResult<AdminRoomSnapshot> {
+        val gate = authorizeWithEscalationLog(sessionToken, "OWNER_TOGGLE_ROOM_CONTROL", roomId)
+        gate.asFailureOrNull()?.let { return it }
+
+        val room = rooms[roomId] ?: return AdminActionResult.Rejected("Room not found.")
+        val result: Pair<AdminRoomSnapshot?, String?> = room.mutex.withLock {
+            if (room.environment == MatchEnvironment.PUBLIC_COMPETITIVE) {
+                return@withLock null to "Public competitive matches are locked to Fair-Play mode and cannot enable Owner Control."
+            }
+            room.lastActivityAtMs = timeProvider()
+            room.isOwnerControlled = enabled
+            if (!enabled) {
+                room.forcedTestDice = null
+                room.diceSequenceQueue.clear()
+                room.repeatRollTarget = null
+                room.repeatRemaining = 0
+                room.diceProbabilityConfig = DiceProbabilityConfig()
+            }
+            appendEventLocked(
+                room = room,
+                eventType = MatchEventType.TEST_ACTION,
+                actorId = "OWNER_ADMIN",
+                actorColor = "SYSTEM",
+                diceValue = null,
+                rollNonce = room.expectedRollNonce,
+                details = "Owner Control mode ${if (enabled) "ENABLED" else "DISABLED"} on room ${room.displayCode}"
+            )
+            snapshotLocked(room) to null
+        }
+
+        val snap = result.first ?: run {
+            adminAuth.logDeniedAction("OWNER_TOGGLE_ROOM_CONTROL", roomId, "OWNER", result.second ?: "Denied")
+            return AdminActionResult.Rejected(result.second ?: "Cannot toggle Owner Control.")
+        }
+
+        adminAuth.logAuthorizedAction("OWNER_TOGGLE_ROOM_CONTROL", roomId, "enabled=$enabled")
+        publishAndPersist(room)
+        return AdminActionResult.Success(snap, "Owner Control ${if (enabled) "enabled" else "disabled"}.")
+    }
+
+    suspend fun assignPlayerColorAndUid(
+        sessionToken: String?,
+        roomId: String,
+        seatIndex: Int,
+        newColor: PlayerColor,
+        newUid: String? = null,
+        newName: String? = null
+    ): AdminActionResult<RoomSyncPacket> {
+        val gate = authorizeWithEscalationLog(sessionToken, "OWNER_COLOR_UID_ASSIGN", roomId)
+        gate.asFailureOrNull()?.let { return it }
+
+        val room = rooms[roomId] ?: return AdminActionResult.Rejected("Room not found.")
+        val result: Pair<RoomSyncPacket?, String?> = room.mutex.withLock {
+            if (!isOwnerControlPermittedLocked(room)) {
+                return@withLock null to "Color & UID reassignment is disabled on public competitive rooms."
+            }
+            if (seatIndex !in room.players.indices) {
+                return@withLock null to "Seat #$seatIndex out of range."
+            }
+            val currentPlayer = room.players[seatIndex]
+            val conflictingIdx = room.players.indexOfFirst { it.color == newColor && it.id != currentPlayer.id }
+            val resolvedUid = newUid?.trim()?.takeIf { it.isNotBlank() } ?: currentPlayer.id
+            val resolvedName = newName?.trim()?.takeIf { it.isNotBlank() } ?: currentPlayer.name
+            val uidConflict = room.players.indexOfFirst { it.id == resolvedUid && it.id != currentPlayer.id }
+            if (uidConflict >= 0) {
+                return@withLock null to "Duplicate UID '$resolvedUid' already bound to seat #${uidConflict + 1}."
+            }
+
+            room.lastActivityAtMs = timeProvider()
+            val oldColor = currentPlayer.color
+            room.players = room.players.mapIndexed { idx, p ->
+                when (idx) {
+                    seatIndex -> p.copy(
+                        id = resolvedUid,
+                        name = resolvedName,
+                        color = newColor,
+                        tokens = p.tokens.map { it.copy(color = newColor) }
+                    )
+                    conflictingIdx -> p.copy(
+                        color = oldColor,
+                        tokens = p.tokens.map { it.copy(color = oldColor) }
+                    )
+                    else -> p
+                }
+            }
+
+            val ev = appendEventLocked(
+                room = room,
+                eventType = MatchEventType.TEST_ACTION,
+                actorId = resolvedUid,
+                actorColor = newColor.name,
+                diceValue = null,
+                rollNonce = room.expectedRollNonce,
+                details = if (conflictingIdx >= 0) {
+                    "Owner swapped colors: Seat #${seatIndex + 1} ($resolvedName) -> ${newColor.title}, Seat #${conflictingIdx + 1} -> ${oldColor.title}"
+                } else {
+                    "Owner assigned Seat #${seatIndex + 1} ($resolvedName / $resolvedUid) -> ${newColor.title}"
+                }
+            )
+
+            RoomSyncPacket(
+                roomId = room.roomId,
+                status = room.status,
+                sequenceNumber = room.sequenceNumber,
+                currentTurnIndex = room.currentTurnIndex,
+                expectedRollNonce = room.expectedRollNonce,
+                stateHash = ev.stateHash,
+                players = room.players,
+                winnerSummary = room.winnerSummary,
+                isTeamMode = room.isTeamMode,
+                winningTeamId = room.winningTeamId,
+                bannerMessage = "Owner updated ${resolvedName} -> ${newColor.title}",
+                matchSessionId = room.matchSessionId
+            ) to null
+        }
+
+        val packet = result.first ?: return AdminActionResult.Rejected(result.second ?: "Color assignment failed.")
+        adminAuth.logAuthorizedAction("OWNER_COLOR_UID_ASSIGN", roomId, packet.bannerMessage ?: "Color updated")
+        publishAndPersist(room)
+        _roomSyncBroadcast.tryEmit(packet)
+        return AdminActionResult.Success(packet, "Color & player assignment updated.")
+    }
+
+    suspend fun setOwnerDiceControl(
+        sessionToken: String?,
+        roomId: String,
+        forcedNextDice: Int?,
+        sequenceQueue: List<Int> = emptyList(),
+        repeatTarget: Int? = null,
+        repeatCount: Int = 0,
+        probabilityConfig: DiceProbabilityConfig? = null
+    ): AdminActionResult<AdminRoomSnapshot> {
+        val gate = authorizeWithEscalationLog(sessionToken, "OWNER_DICE_CONTROL", roomId)
+        gate.asFailureOrNull()?.let { return it }
+
+        if (forcedNextDice != null && forcedNextDice !in 1..6) {
+            return AdminActionResult.Rejected("Next dice value must be between 1 and 6.")
+        }
+        if (sequenceQueue.any { it !in 1..6 }) {
+            return AdminActionResult.Rejected("Dice sequence queue values must be between 1 and 6.")
+        }
+        if (repeatTarget != null && repeatTarget !in 1..6) {
+            return AdminActionResult.Rejected("Repeated dice target must be between 1 and 6.")
+        }
+        if (probabilityConfig != null && !probabilityConfig.isValid()) {
+            return AdminActionResult.Rejected(
+                "Dice probability weights must total exactly 100% (currently ${probabilityConfig.totalPercent()}%)."
+            )
+        }
+
+        val room = rooms[roomId] ?: return AdminActionResult.Rejected("Room not found.")
+        val result: Pair<AdminRoomSnapshot?, String?> = room.mutex.withLock {
+            if (!isOwnerControlPermittedLocked(room)) {
+                return@withLock null to "Owner dice control is strictly blocked on public competitive matches."
+            }
+            room.lastActivityAtMs = timeProvider()
+            room.isOwnerControlled = true
+            room.forcedTestDice = forcedNextDice
+            room.diceSequenceQueue.clear()
+            room.diceSequenceQueue.addAll(sequenceQueue.take(16))
+            room.repeatRollTarget = repeatTarget?.takeIf { repeatCount > 0 }
+            room.repeatRemaining = if (repeatTarget != null) repeatCount.coerceIn(0, 12) else 0
+            if (probabilityConfig != null) {
+                room.diceProbabilityConfig = probabilityConfig
+            }
+
+            val summary = buildString {
+                if (forcedNextDice != null) append("next=$forcedNextDice ")
+                if (room.diceSequenceQueue.isNotEmpty()) append("queue=${room.diceSequenceQueue.joinToString(",")} ")
+                if (room.repeatRemaining > 0 && room.repeatRollTarget != null) append("repeat=${room.repeatRollTarget}x${room.repeatRemaining} ")
+                if (probabilityConfig != null) append("weights=[${probabilityConfig.summaryText()}]")
+            }.trim().ifBlank { "Cleared dice overrides to uniform" }
+
+            appendEventLocked(
+                room = room,
+                eventType = MatchEventType.TEST_ACTION,
+                actorId = "OWNER_ADMIN",
+                actorColor = "SYSTEM",
+                diceValue = forcedNextDice,
+                rollNonce = room.expectedRollNonce,
+                details = "Owner Dice Control: $summary"
+            )
+            snapshotLocked(room) to null
+        }
+
+        val snap = result.first ?: return AdminActionResult.Rejected(result.second ?: "Dice control rejected.")
+        adminAuth.logAuthorizedAction("OWNER_DICE_CONTROL", roomId, snap.diceControlSummary.ifBlank { "Configured dice control" })
+        publishAndPersist(room)
+        return AdminActionResult.Success(snap, "Owner dice & probability controls updated.")
+    }
+
+    suspend fun setNextTurnOwner(
+        sessionToken: String?,
+        roomId: String,
+        seatIndex: Int
+    ): AdminActionResult<RoomSyncPacket> {
+        val gate = authorizeWithEscalationLog(sessionToken, "OWNER_SET_TURN", roomId)
+        gate.asFailureOrNull()?.let { return it }
+
+        val room = rooms[roomId] ?: return AdminActionResult.Rejected("Room not found.")
+        val result: Pair<RoomSyncPacket?, String?> = room.mutex.withLock {
+            if (!isOwnerControlPermittedLocked(room)) {
+                return@withLock null to "Turn override is disabled on public competitive rooms."
+            }
+            if (seatIndex !in room.players.indices) {
+                return@withLock null to "Invalid player seat index."
+            }
+            if (room.status.isTerminal()) {
+                return@withLock null to "Match is already terminal."
+            }
+            room.lastActivityAtMs = timeProvider()
+            room.currentTurnIndex = seatIndex
+            room.hasRolledThisStep = false
+            val nextNonce = randomHex(16)
+            room.expectedRollNonce = nextNonce
+            val active = room.players[seatIndex]
+            val ev = appendEventLocked(
+                room = room,
+                eventType = MatchEventType.TURN_PASS,
+                actorId = active.id,
+                actorColor = active.color.name,
+                diceValue = null,
+                rollNonce = nextNonce,
+                details = "Owner set next turn to ${active.name} (${active.color.title})"
+            )
+            RoomSyncPacket(
+                roomId = room.roomId,
+                status = room.status,
+                sequenceNumber = room.sequenceNumber,
+                currentTurnIndex = room.currentTurnIndex,
+                expectedRollNonce = nextNonce,
+                stateHash = ev.stateHash,
+                players = room.players,
+                winnerSummary = room.winnerSummary,
+                isTeamMode = room.isTeamMode,
+                winningTeamId = room.winningTeamId,
+                bannerMessage = "Owner assigned turn to ${active.name}",
+                matchSessionId = room.matchSessionId
+            ) to null
+        }
+
+        val packet = result.first ?: return AdminActionResult.Rejected(result.second ?: "Turn override failed.")
+        adminAuth.logAuthorizedAction("OWNER_SET_TURN", roomId, packet.bannerMessage ?: "Turn updated")
+        publishAndPersist(room)
+        _roomSyncBroadcast.tryEmit(packet)
+        return AdminActionResult.Success(packet, "Turn updated.")
+    }
+
+    suspend fun controlTokenState(
+        sessionToken: String?,
+        roomId: String,
+        seatIndex: Int,
+        tokenId: Int,
+        action: OwnerTokenControlAction,
+        moveSteps: Int = 1
+    ): AdminActionResult<RoomSyncPacket> {
+        val gate = authorizeWithEscalationLog(sessionToken, "OWNER_TOKEN_CONTROL", roomId)
+        gate.asFailureOrNull()?.let { return it }
+
+        val room = rooms[roomId] ?: return AdminActionResult.Rejected("Room not found.")
+        val result: Pair<RoomSyncPacket?, String?> = room.mutex.withLock {
+            if (!isOwnerControlPermittedLocked(room)) {
+                return@withLock null to "Token control is blocked on public competitive matches."
+            }
+            if (seatIndex !in room.players.indices) {
+                return@withLock null to "Invalid player seat."
+            }
+            if (room.status.isTerminal()) {
+                return@withLock null to "Match is already ${room.status.label}."
+            }
+            val targetPlayer = room.players[seatIndex]
+            val token = targetPlayer.tokens.firstOrNull { it.id == tokenId }
+                ?: return@withLock null to "Token #${tokenId + 1} not found."
+            val isSixPlayer = room.players.size > 4 || room.players.any { it.color.ordinal >= 4 }
+            val isSnakeBoard = room.players.all { it.tokens.size == 1 }
+            val maxStep = WinnerVerificationEngine.maxStepForBoard(isSixPlayer, isSnakeBoard)
+            val safeSpots = if (isSixPlayer) GameState.SAFE_SPOTS_6P else GameState.SAFE_SPOTS
+            val trackLen = if (isSixPlayer) 78 else 52
+            val startOffset = if (isSixPlayer) targetPlayer.color.hexSectorIndex * 13 else targetPlayer.color.startIndex
+            val homeStart = if (isSixPlayer) 78 else 52
+
+            val updatedToken: Token = when (action) {
+                OwnerTokenControlAction.RELEASE -> {
+                    if (token.state != TokenState.IN_BASE) {
+                        return@withLock null to "Token #${tokenId + 1} is already released."
+                    }
+                    token.copy(state = TokenState.ON_TRACK, stepCount = 1)
+                }
+                OwnerTokenControlAction.MOVE_STEP -> {
+                    val steps = moveSteps.coerceIn(1, 6)
+                    val newStep = if (token.state == TokenState.IN_BASE) 1 else (token.stepCount + steps).coerceAtMost(maxStep)
+                    val newState = when {
+                        newStep >= maxStep -> TokenState.FINISHED
+                        !isSnakeBoard && newStep >= homeStart -> TokenState.IN_HOME_PATH
+                        else -> TokenState.ON_TRACK
+                    }
+                    token.copy(state = newState, stepCount = newStep)
+                }
+                OwnerTokenControlAction.SAFE_ZONE -> {
+                    if (isSnakeBoard) {
+                        val nextSafe = (token.stepCount + 1).coerceAtMost(100)
+                        token.copy(state = if (nextSafe == 100) TokenState.FINISHED else TokenState.ON_TRACK, stepCount = nextSafe, isShielded = true)
+                    } else {
+                        var candidate = if (token.stepCount < 1) 1 else token.stepCount
+                        var foundSafeStep: Int? = null
+                        for (s in candidate until homeStart) {
+                            val trackPos = (startOffset + (s - 1)) % trackLen
+                            if (safeSpots.contains(trackPos) && s >= candidate) {
+                                foundSafeStep = s
+                                break
+                            }
+                        }
+                        if (foundSafeStep != null) {
+                            token.copy(state = TokenState.ON_TRACK, stepCount = foundSafeStep)
+                        } else {
+                            token.copy(state = TokenState.IN_HOME_PATH, stepCount = homeStart)
+                        }
+                    }
+                }
+                OwnerTokenControlAction.FINISH -> {
+                    token.copy(state = TokenState.FINISHED, stepCount = maxStep)
+                }
+                OwnerTokenControlAction.RESET -> {
+                    token.copy(state = TokenState.IN_BASE, stepCount = 0, isShielded = false)
+                }
+            }
+
+            val now = timeProvider()
+            room.lastActivityAtMs = now
+            room.players = room.players.mapIndexed { idx, p ->
+                if (idx == seatIndex) {
+                    p.copy(tokens = p.tokens.map { if (it.id == tokenId) updatedToken else it })
+                } else p
+            }
+            val nextNonce = randomHex(16)
+            room.expectedRollNonce = nextNonce
+
+            val ev = appendEventLocked(
+                room = room,
+                eventType = MatchEventType.TEST_ACTION,
+                actorId = targetPlayer.id,
+                actorColor = targetPlayer.color.name,
+                diceValue = if (action == OwnerTokenControlAction.MOVE_STEP) moveSteps else null,
+                rollNonce = nextNonce,
+                details = "Owner Token Control [${action.label}]: ${targetPlayer.name} Token #${tokenId + 1} (${token.stepCount} -> ${updatedToken.stepCount})",
+                fromStep = token.stepCount,
+                toStep = updatedToken.stepCount
+            )
+
+            RoomSyncPacket(
+                roomId = room.roomId,
+                status = room.status,
+                sequenceNumber = room.sequenceNumber,
+                currentTurnIndex = room.currentTurnIndex,
+                expectedRollNonce = nextNonce,
+                stateHash = ev.stateHash,
+                players = room.players,
+                winnerSummary = room.winnerSummary,
+                isTeamMode = room.isTeamMode,
+                winningTeamId = room.winningTeamId,
+                bannerMessage = "Owner ${action.label}: ${targetPlayer.name} #${tokenId + 1}",
+                matchSessionId = room.matchSessionId
+            ) to null
+        }
+
+        val packet = result.first ?: return AdminActionResult.Rejected(result.second ?: "Token control failed.")
+        adminAuth.logAuthorizedAction("OWNER_TOKEN_CONTROL", roomId, packet.bannerMessage ?: "Token updated")
+        publishAndPersist(room)
+        _roomSyncBroadcast.tryEmit(packet)
+        return AdminActionResult.Success(packet, "Token state updated.")
+    }
+
+    suspend fun setOwnerModifiedWinner(
+        sessionToken: String?,
+        roomId: String,
+        winnerSeatIndex: Int,
+        reason: String
+    ): AdminActionResult<RoomSyncPacket> {
+        val gate = authorizeWithEscalationLog(sessionToken, "OWNER_MODIFIED_WINNER", roomId)
+        gate.asFailureOrNull()?.let { return it }
+
+        val cleanReason = reason.trim().ifBlank { "Explicit Owner Admin decision" }
+        val room = rooms[roomId] ?: return AdminActionResult.Rejected("Room not found.")
+        val result: Pair<RoomSyncPacket?, String?> = room.mutex.withLock {
+            if (!isOwnerControlPermittedLocked(room)) {
+                return@withLock null to "Owner Winner Override is strictly forbidden on public competitive matches."
+            }
+            if (room.status == MatchStatus.COMPLETED || room.status == MatchStatus.CANCELLED) {
+                return@withLock null to "Match is already ${room.status.label}."
+            }
+            if (winnerSeatIndex !in room.players.indices) {
+                return@withLock null to "Invalid winner seat index."
+            }
+
+            val target = room.players[winnerSeatIndex]
+            val isSixPlayer = room.players.size > 4 || room.players.any { it.color.ordinal >= 4 }
+            val isSnakeBoard = room.players.all { it.tokens.size == 1 }
+            val maxStep = WinnerVerificationEngine.maxStepForBoard(isSixPlayer, isSnakeBoard)
+            val now = timeProvider()
+            room.lastActivityAtMs = now
+
+            val targetTeam = if (room.isTeamMode) target.teamId else null
+            val updatedPlayers = room.players.mapIndexed { idx, p ->
+                val isWinner = idx == winnerSeatIndex || (targetTeam != null && p.teamId == targetTeam)
+                if (isWinner) {
+                    p.copy(
+                        tokens = p.tokens.map { it.copy(state = TokenState.FINISHED, stepCount = maxStep) },
+                        hasCapturedOpponent = true
+                    )
+                } else p
+            }
+
+            val vRes = WinnerVerificationEngine.verifyMatchCompletion(
+                roomId = room.roomId,
+                matchSessionId = room.matchSessionId,
+                variant = room.variant,
+                players = updatedPlayers,
+                isTeamMode = room.isTeamMode,
+                totalRolls = room.totalRolls,
+                durationMs = (now - room.startedAtMs - room.pausedDurationMs).coerceAtLeast(0L),
+                stateHash = computeStateHashLocked(room),
+                alreadyCompleted = false,
+                verifiedAtMs = now,
+                requestedWinningTeamId = targetTeam,
+                verificationStatus = MatchVerificationStatus.OWNER_MODIFIED,
+                customNotes = "Owner-Modified Result — Explicit Owner Override ($cleanReason)"
+            )
+            if (vRes !is AdminActionResult.Success) {
+                return@withLock null to ((vRes as? AdminActionResult.Rejected)?.reason ?: "Validation failed")
+            }
+
+            room.players = updatedPlayers
+            room.status = MatchStatus.COMPLETED
+            room.endedAtMs = now
+            room.winningTeamId = targetTeam
+            room.winnerVerification = vRes.data
+            room.winnerSummary = if (targetTeam != null) {
+                "Owner-Modified: Team ${if (targetTeam == 1) "Alpha" else "Bravo"} Won"
+            } else {
+                "Owner-Modified: ${target.name} (${target.color.title}) Won"
+            }
+
+            val event = appendEventLocked(
+                room = room,
+                eventType = MatchEventType.MATCH_WON,
+                actorId = target.id,
+                actorColor = target.color.name,
+                diceValue = null,
+                rollNonce = room.expectedRollNonce,
+                details = "OWNER-MODIFIED WINNER: ${target.name} ($cleanReason)",
+                validationStatus = MatchVerificationStatus.OWNER_MODIFIED.name
+            )
+
+            RoomSyncPacket(
+                roomId = room.roomId,
+                status = room.status,
+                sequenceNumber = room.sequenceNumber,
+                currentTurnIndex = room.currentTurnIndex,
+                expectedRollNonce = room.expectedRollNonce,
+                stateHash = event.stateHash,
+                players = room.players,
+                winnerSummary = room.winnerSummary,
+                isTeamMode = room.isTeamMode,
+                winningTeamId = room.winningTeamId,
+                bannerMessage = room.winnerSummary,
+                matchSessionId = room.matchSessionId,
+                winnerVerification = room.winnerVerification
+            ) to null
+        }
+
+        val packet = result.first ?: return AdminActionResult.Rejected(result.second ?: "Winner assignment failed.")
+        adminAuth.logAuthorizedAction("OWNER_MODIFIED_WINNER", roomId, "${packet.winnerSummary} ($cleanReason)")
+        publishAndPersist(room)
+        _roomSyncBroadcast.tryEmit(packet)
+        return AdminActionResult.Success(packet, "Winner recorded as Owner-Modified.")
+    }
+
     // ================= Authorized Queries, Search & Real Analytics =================
 
     fun getAuthorizedLiveRooms(sessionToken: String?): AdminActionResult<List<AdminRoomSnapshot>> {
@@ -1883,7 +2422,19 @@ class MatchAuthorityService(
             winnerVerification = room.winnerVerification,
             riskScore = riskScore,
             suspiciousCount = suspCount,
-            cancellationReason = room.cancellationReason
+            cancellationReason = room.cancellationReason,
+            isOwnerControlled = room.isOwnerControlled,
+            diceControlActive = room.forcedTestDice != null ||
+                room.diceSequenceQueue.isNotEmpty() ||
+                room.repeatRemaining > 0 ||
+                (!room.diceProbabilityConfig.isPaused && !room.diceProbabilityConfig.isUniform()),
+            diceControlSummary = buildString {
+                if (room.forcedTestDice != null) append("Next:${room.forcedTestDice} ")
+                if (room.diceSequenceQueue.isNotEmpty()) append("Queue:${room.diceSequenceQueue.joinToString(",")} ")
+                if (room.repeatRemaining > 0 && room.repeatRollTarget != null) append("Repeat:${room.repeatRollTarget}x${room.repeatRemaining} ")
+                if (!room.diceProbabilityConfig.isPaused && !room.diceProbabilityConfig.isUniform()) append("Prob:${room.diceProbabilityConfig.presetName}")
+            }.trim(),
+            diceProbabilityConfig = room.diceProbabilityConfig
         )
     }
 

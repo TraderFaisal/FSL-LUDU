@@ -182,7 +182,8 @@ service cloud.firestore {
         && changed.hasOnly([
           'status', 'turnCount', 'totalRolls', 'currentTurnPlayerName',
           'playersSummary', 'winnerSummary', 'winnerVerificationSummary',
-          'riskScore', 'suspiciousCount', 'lastActivityAtMs', 'reported', 'endedAtMs'
+          'riskScore', 'suspiciousCount', 'lastActivityAtMs', 'reported', 'endedAtMs',
+          'isOwnerControlled'
         ]);
     }
 
@@ -397,6 +398,99 @@ service cloud.firestore {
       allow create: if isSignedIn() && isValidSuspiciousEventCreate();
       allow update: if isModerator() && isValidSuspiciousEventReview();
       allow delete: if false;
+    }
+
+    // ===============================================================
+    // /products/{productId}
+    // ===============================================================
+    function isValidProductDoc(productId) {
+      let d = request.resource.data;
+      return isValidId(productId)
+        && d.id == productId
+        && strLen(d.name, 1, 120)
+        && strLen(d.category, 2, 64)
+        && d.currentPrice is int && d.currentPrice >= 0 && d.currentPrice <= 100000
+        && d.minAllowedPrice is int && d.minAllowedPrice >= 0
+        && d.maxAllowedPrice is int && d.maxAllowedPrice >= d.minAllowedPrice
+        && d.currentPrice >= d.minAllowedPrice && d.currentPrice <= d.maxAllowedPrice
+        && d.salePrice is int && d.salePrice >= 0 && d.salePrice <= d.currentPrice
+        && d.discountPercent is int && d.discountPercent >= 0 && d.discountPercent <= 95
+        && d.isActive is bool
+        && d.availability in ['ACTIVE', 'INACTIVE', 'OUT_OF_STOCK', 'ARCHIVED']
+        && (resource == null ? isCreatedNow() : createdUnchanged());
+    }
+
+    match /products/{productId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidProductDoc(productId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // ===============================================================
+    // /product_price_history/{historyId}
+    // ===============================================================
+    function isValidPriceHistoryCreate(historyId) {
+      let d = request.resource.data;
+      return isValidId(historyId)
+        && d.id == historyId
+        && strLen(d.productId, 1, 128)
+        && d.previousPrice is int && d.previousPrice >= 0
+        && d.newPrice is int && d.newPrice >= 0
+        && d.changedByUid == request.auth.uid
+        && strLen(d.reason, 1, 240)
+        && isCreatedNow();
+    }
+
+    match /product_price_history/{historyId} {
+      allow get, list: if isModerator();
+      allow create: if isAdmin() && isValidPriceHistoryCreate(historyId);
+      allow update, delete: if false;
+    }
+
+    // ===============================================================
+    // /ad_settings/{settingId}
+    // ===============================================================
+    function isValidAdSettingDoc(settingId) {
+      let d = request.resource.data;
+      return isValidId(settingId)
+        && d.id == settingId
+        && d.provider == 'MONETAG'
+        && d.placement in ['HOME', 'LOBBY', 'STORE', 'MATCH_RESULT', 'REWARD']
+        && d.enabled is bool
+        && optStr(d.get('zoneId', null), 64)
+        && optStr(d.get('directLinkUrl', null), 512)
+        && d.cooldownSeconds is int && d.cooldownSeconds >= 10 && d.cooldownSeconds <= 3600
+        && d.maxPerSession is int && d.maxPerSession >= 0 && d.maxPerSession <= 20
+        && d.testMode is bool
+        && d.updatedByUid == request.auth.uid
+        && (resource == null ? isCreatedNow() : createdUnchanged());
+    }
+
+    match /ad_settings/{settingId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isAdmin() && isValidAdSettingDoc(settingId);
+      allow delete: if isSuperAdmin();
+    }
+
+    // ===============================================================
+    // /owner_actions/{actionId}
+    // ===============================================================
+    function isValidOwnerActionCreate(actionId) {
+      let d = request.resource.data;
+      return isValidId(actionId)
+        && d.id == actionId
+        && d.ownerUid == request.auth.uid
+        && strLen(d.action, 2, 80)
+        && strLen(d.targetType, 2, 32)
+        && strLen(d.targetId, 1, 128)
+        && strLen(d.details, 1, 500)
+        && isCreatedNow();
+    }
+
+    match /owner_actions/{actionId} {
+      allow get, list: if isModerator();
+      allow create: if isAdmin() && isValidOwnerActionCreate(actionId);
+      allow update, delete: if false;
     }
   }
 }

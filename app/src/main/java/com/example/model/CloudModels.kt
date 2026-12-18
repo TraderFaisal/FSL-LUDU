@@ -318,9 +318,13 @@ data class RealAnalyticsSummary(
     val totalRooms: Int = 0,
     val activeRooms: Int = 0,
     val completedMatches: Int = 0,
+    val ownerControlledMatches: Int = 0,
     val matchCompletionRatePct: Int = 0,
     val approvedRevenueBdt: Int = 0,
     val pendingOrdersCount: Int = 0,
+    val totalPurchasesCount: Int = 0,
+    val storeProductsCount: Int = 0,
+    val monetagStatus: String = "DISABLED",
     val totalAiCalls: Int = 0,
     val aiErrorCount: Int = 0,
     val aiAvgLatencyMs: Long = 0L,
@@ -328,6 +332,89 @@ data class RealAnalyticsSummary(
     val openTicketsCount: Int = 0,
     val openReportsCount: Int = 0,
     val suspiciousEventsCount: Int = 0
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudStoreProduct(
+    @DocumentId val docId: String = "",
+    val id: String = "",
+    val name: String = "",
+    val description: String = "",
+    val category: String = "",
+    val priceCoins: Int = 0,
+    val priceGems: Int = 0,
+    val basePriceBdt: Int = 0,
+    val currentPrice: Int = 0,
+    val salePrice: Int = 0,
+    val discountPercent: Int = 0,
+    val discountStartMs: Long = 0L,
+    val discountEndMs: Long = 0L,
+    val minAllowedPrice: Int = 0,
+    val maxAllowedPrice: Int = 50000,
+    val currency: String = "BDT",
+    val isActive: Boolean = true,
+    val availability: String = ProductAvailability.ACTIVE.name,
+    val displayOrder: Int = 0,
+    val stockCount: Int = -1,
+    val imageUrl: String = "",
+    val iconKey: String = "GIFT",
+    val updatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudProductPriceHistory(
+    @DocumentId val docId: String = "",
+    val id: String = "",
+    val productId: String = "",
+    val productName: String = "",
+    val previousPrice: Int = 0,
+    val newPrice: Int = 0,
+    val previousSalePrice: Int = 0,
+    val newSalePrice: Int = 0,
+    val changedByUid: String = "",
+    val reason: String = "",
+    val timestampMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudAdSetting(
+    @DocumentId val docId: String = "",
+    val id: String = "",
+    val provider: String = "MONETAG",
+    val placement: String = MonetagPlacement.HOME.name,
+    val enabled: Boolean = false,
+    val zoneId: String = "",
+    val directLinkUrl: String = "",
+    val cooldownSeconds: Int = 120,
+    val maxPerSession: Int = 4,
+    val testMode: Boolean = false,
+    val status: String = "INACTIVE",
+    val updatedByUid: String = "",
+    val updatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudOwnerAction(
+    @DocumentId val docId: String = "",
+    val id: String = "",
+    val ownerUid: String = "",
+    val ownerEmail: String = "",
+    val action: String = "",
+    val targetType: String = "",
+    val targetId: String = "",
+    val roomId: String = "",
+    val details: String = "",
+    val timestampMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 sealed interface AiUiState {
@@ -364,6 +451,9 @@ object AnalyticsCalculator {
         tickets: List<SupportTicket>,
         reports: List<UserReport>,
         loginActivities: List<LoginActivityRecord>,
+        ownerControlledMatchesCount: Int = 0,
+        storeProductsCount: Int = 0,
+        monetagStatus: String = "DISABLED",
         nowMs: Long = System.currentTimeMillis()
     ): RealAnalyticsSummary {
         val dayMs = 86_400_000L
@@ -389,7 +479,8 @@ object AnalyticsCalculator {
             ((completedRoomCount * 100) / rooms.size).coerceIn(0, 100)
         }
 
-        val approvedRevenue = orders.filter { it.status == PaymentOrderStatus.APPROVED }.sumOf { it.amountBdt }
+        val approvedOrders = orders.filter { it.status == PaymentOrderStatus.APPROVED }
+        val approvedRevenue = approvedOrders.sumOf { it.amountBdt }
         val pendingOrders = orders.count { it.status == PaymentOrderStatus.PENDING }
 
         val aiErrors = aiUsage.count { it.status == "ERROR" || it.status == "BLOCKED_QUOTA" }
@@ -414,9 +505,13 @@ object AnalyticsCalculator {
             totalRooms = rooms.size,
             activeRooms = activeRooms,
             completedMatches = completedTotal,
+            ownerControlledMatches = ownerControlledMatchesCount,
             matchCompletionRatePct = completionPct,
             approvedRevenueBdt = approvedRevenue,
             pendingOrdersCount = pendingOrders,
+            totalPurchasesCount = approvedOrders.size,
+            storeProductsCount = storeProductsCount,
+            monetagStatus = monetagStatus,
             totalAiCalls = aiUsage.size,
             aiErrorCount = aiErrors,
             aiAvgLatencyMs = avgLatency,
@@ -427,4 +522,5 @@ object AnalyticsCalculator {
         )
     }
 }
+
 

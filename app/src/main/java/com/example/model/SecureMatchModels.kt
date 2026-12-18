@@ -56,12 +56,56 @@ enum class DiceValidationStatus(val label: String) {
 enum class MatchVerificationStatus(val label: String) {
     PENDING("PENDING"),
     VERIFIED("VERIFIED"),
+    OWNER_MODIFIED("OWNER_MODIFIED"),
     DISPUTED("DISPUTED"),
     CANCELLED("CANCELLED");
 
     companion object {
         fun fromString(raw: String?): MatchVerificationStatus =
             entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: PENDING
+    }
+}
+
+enum class OwnerTokenControlAction(val label: String) {
+    RELEASE("Release to Start"),
+    MOVE_STEP("Advance +Step"),
+    SAFE_ZONE("Move to Safe Zone"),
+    FINISH("Move to Finish"),
+    RESET("Reset to Base")
+}
+
+data class DiceProbabilityConfig(
+    val face1Pct: Int = 17,
+    val face2Pct: Int = 17,
+    val face3Pct: Int = 17,
+    val face4Pct: Int = 17,
+    val face5Pct: Int = 16,
+    val face6Pct: Int = 16,
+    val isPaused: Boolean = false,
+    val presetName: String = "Fair Uniform"
+) {
+    fun weightsList(): List<Int> = listOf(face1Pct, face2Pct, face3Pct, face4Pct, face5Pct, face6Pct)
+    fun weightFor(face: Int): Int = when (face) {
+        1 -> face1Pct
+        2 -> face2Pct
+        3 -> face3Pct
+        4 -> face4Pct
+        5 -> face5Pct
+        6 -> face6Pct
+        else -> 0
+    }
+    fun totalPercent(): Int = weightsList().sum()
+    fun isValid(): Boolean = weightsList().all { it in 0..100 } && totalPercent() == 100
+    fun isUniform(): Boolean = face1Pct == 17 && face2Pct == 17 && face3Pct == 17 && face4Pct == 17 && face5Pct == 16 && face6Pct == 16
+
+    fun summaryText(): String =
+        "1:${face1Pct}% 2:${face2Pct}% 3:${face3Pct}% 4:${face4Pct}% 5:${face5Pct}% 6:${face6Pct}% ($presetName)"
+
+    companion object {
+        val FAIR_UNIFORM = DiceProbabilityConfig(17, 17, 17, 17, 16, 16, false, "Fair Uniform")
+        val HIGH_SIX_30 = DiceProbabilityConfig(12, 12, 14, 14, 18, 30, false, "High 6 (30%)")
+        val CLUTCH_FIVE_SIX = DiceProbabilityConfig(10, 10, 12, 18, 22, 28, false, "Clutch 5-6 (50%)")
+        val AGGRESSIVE_START = DiceProbabilityConfig(22, 12, 12, 12, 14, 28, false, "Fast Unlock (1/6)")
     }
 }
 
@@ -249,7 +293,11 @@ data class AdminRoomSnapshot(
     val winnerVerification: MatchVerificationRecord? = null,
     val riskScore: Int = 0,
     val suspiciousCount: Int = 0,
-    val cancellationReason: String? = null
+    val cancellationReason: String? = null,
+    val isOwnerControlled: Boolean = false,
+    val diceControlActive: Boolean = false,
+    val diceControlSummary: String = "",
+    val diceProbabilityConfig: DiceProbabilityConfig = DiceProbabilityConfig()
 ) {
     fun effectiveDurationMs(nowMs: Long = System.currentTimeMillis()): Long {
         val endOrNow = endedAtMs ?: nowMs

@@ -353,3 +353,113 @@ data class SpinSlice(
     val gems: Int = 0,
     val powerUp: PowerUpType? = null
 )
+
+enum class ProductAvailability(val label: String) {
+    ACTIVE("Available"),
+    INACTIVE("Disabled"),
+    OUT_OF_STOCK("Out of Stock"),
+    ARCHIVED("Archived");
+
+    companion object {
+        fun fromString(raw: String?): ProductAvailability =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: ACTIVE
+    }
+}
+
+data class StoreProduct(
+    val id: String,
+    val name: String,
+    val description: String,
+    val category: String, // PremiumCategory or ShopCategory name
+    val priceCoins: Int = 0,
+    val priceGems: Int = 0,
+    val basePriceBdt: Int = 0,
+    val currentPrice: Int = 0,
+    val salePrice: Int? = null,
+    val discountPercent: Int = 0,
+    val discountStartMs: Long = 0L,
+    val discountEndMs: Long = 0L,
+    val minAllowedPrice: Int = 0,
+    val maxAllowedPrice: Int = 50000,
+    val currency: String = "BDT",
+    val isActive: Boolean = true,
+    val availability: ProductAvailability = ProductAvailability.ACTIVE,
+    val displayOrder: Int = 0,
+    val stockCount: Int = -1, // -1 = unlimited digital stock
+    val imageUrl: String = "",
+    val iconKey: String = "GIFT",
+    val rewardCoins: Int = 0,
+    val rewardGems: Int = 0,
+    val rewardPowerUpsCount: Int = 0,
+    val vipDays: Int = 0,
+    val unlockAllItems: Boolean = false,
+    val linkedShopItemId: String? = null,
+    val linkedPackageId: String? = null,
+    val updatedAtMs: Long = System.currentTimeMillis()
+) {
+    fun hasActiveSale(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val sale = salePrice ?: return false
+        if (sale <= 0 || sale >= currentPrice) return false
+        val startOk = discountStartMs <= 0L || nowMs >= discountStartMs
+        val endOk = discountEndMs <= 0L || nowMs <= discountEndMs
+        return startOk && endOk
+    }
+
+    fun effectivePriceBdt(nowMs: Long = System.currentTimeMillis()): Int {
+        if (!isActive || availability != ProductAvailability.ACTIVE) return currentPrice
+        return if (hasActiveSale(nowMs)) (salePrice ?: currentPrice) else currentPrice
+    }
+}
+
+data class ProductPriceHistoryRecord(
+    val id: String,
+    val productId: String,
+    val productName: String,
+    val previousPrice: Int,
+    val newPrice: Int,
+    val previousSalePrice: Int? = null,
+    val newSalePrice: Int? = null,
+    val changedByUid: String,
+    val reason: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
+enum class MonetagPlacement(val title: String, val description: String) {
+    HOME("Home Screen Banner", "Non-intrusive banner below Home dashboard controls"),
+    LOBBY("Lobby / Pre-Match", "Shown while waiting in Multiplayer Lobby before match start"),
+    STORE("Store Offer Card", "Promoted offer strip in Store BDT tab"),
+    MATCH_RESULT("Post-Match Result", "Shown strictly after match ends on Podium Result screen"),
+    REWARD("Rewarded Direct Link", "User-initiated bonus reward link")
+}
+
+data class AdSettingRecord(
+    val id: String,
+    val provider: String = "MONETAG",
+    val placement: MonetagPlacement,
+    val enabled: Boolean = false,
+    val zoneId: String = "",
+    val directLinkUrl: String = "",
+    val cooldownSeconds: Int = 120,
+    val maxPerSession: Int = 4,
+    val testMode: Boolean = false,
+    val status: String = "INACTIVE", // ACTIVE, INACTIVE, CONFIG_MISSING, ERROR
+    val sessionImpressions: Int = 0,
+    val sessionClicks: Int = 0,
+    val sessionErrors: Int = 0,
+    val lastError: String = "",
+    val updatedByUid: String = "",
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class OwnerActionAuditRecord(
+    val id: String,
+    val ownerUid: String,
+    val ownerEmail: String,
+    val action: String,
+    val targetType: String, // ROOM, DICE, COLOR, WINNER, STORE, PRICE, MONETAG, APP
+    val targetId: String,
+    val roomId: String? = null,
+    val details: String,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+

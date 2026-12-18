@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.GameMode
+import com.example.model.MonetagPlacement
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.LudoViewModel
@@ -42,6 +43,10 @@ fun GameResultScreen(
 ) {
     val gameState by viewModel.gameState.collectAsState()
     val profile by viewModel.repository.userProfile.collectAsState()
+    val adSettings by viewModel.repository.adSettings.collectAsState()
+    val postMatchAd = remember(adSettings) {
+        viewModel.getMonetagPlacementConfig(MonetagPlacement.MATCH_RESULT)
+    }
 
     val winner = gameState.winnersList.firstOrNull()
     val isPassAndPlay = gameState.mode == GameMode.PASS_AND_PLAY || gameState.mode == GameMode.TEAM_UP
@@ -348,6 +353,12 @@ fun GameResultScreen(
                     .fillMaxWidth()
                     .padding(top = 10.dp, bottom = 6.dp)
             ) {
+                if (postMatchAd != null) {
+                    MonetagAdSlotBanner(
+                        config = postMatchAd,
+                        onTriggered = { pl, clicked, err -> viewModel.recordMonetagTrigger(pl, clicked, err) }
+                    )
+                }
                 GamingButton(
                     text = "PLAY AGAIN",
                     icon = "DICE",

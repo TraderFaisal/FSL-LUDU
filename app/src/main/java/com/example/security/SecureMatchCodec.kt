@@ -1,5 +1,6 @@
 package com.example.security
 
+import com.example.model.DiceProbabilityConfig
 import com.example.model.DiceRollRecord
 import com.example.model.DiceValidationStatus
 import com.example.model.MatchVerificationRecord
@@ -166,6 +167,36 @@ object SecureMatchCodec {
             stateHash = unesc(h[9]),
             verifiedAtMs = h[10].toLongOrNull() ?: 0L
         )
+    }
+
+    fun encodeProbabilityConfig(config: DiceProbabilityConfig): String {
+        val w = listOf(1, 2, 3, 4, 5, 6).joinToString(",") { face -> "${config.weightFor(face)}" }
+        return listOf(
+            esc(config.presetName),
+            config.isPaused.toString(),
+            w
+        ).joinToString("|")
+    }
+
+    fun decodeProbabilityConfig(raw: String): DiceProbabilityConfig {
+        if (raw.isBlank()) return DiceProbabilityConfig()
+        val parts = raw.split("|")
+        if (parts.size < 3) return DiceProbabilityConfig()
+        val presetName = unesc(parts[0]).ifBlank { "Custom" }
+        val isPaused = parts[1].toBooleanStrictOrNull() ?: false
+        val nums = parts[2].split(",").mapNotNull { it.toIntOrNull() }
+        if (nums.size != 6) return DiceProbabilityConfig()
+        val cfg = DiceProbabilityConfig(
+            face1Pct = nums[0],
+            face2Pct = nums[1],
+            face3Pct = nums[2],
+            face4Pct = nums[3],
+            face5Pct = nums[4],
+            face6Pct = nums[5],
+            isPaused = isPaused,
+            presetName = presetName
+        )
+        return if (cfg.isValid()) cfg else DiceProbabilityConfig()
     }
 
     private fun esc(value: String): String =
