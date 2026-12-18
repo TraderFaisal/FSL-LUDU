@@ -31,12 +31,20 @@ android {
     val rootDebugKeystore = file("${rootDir}/debug.keystore")
 
     signingConfigs {
+        named("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         if (rootDebugKeystore.exists()) {
             create("debugConfig") {
                 storeFile = rootDebugKeystore
                 storePassword = "android"
                 keyAlias = "androiddebugkey"
                 keyPassword = "android"
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
         create("release") {
@@ -47,6 +55,18 @@ android {
             storePassword = System.getenv("STORE_PASSWORD")
             keyAlias = "upload"
             keyPassword = System.getenv("KEY_PASSWORD")
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = false
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
         }
     }
 
