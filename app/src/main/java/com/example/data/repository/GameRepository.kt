@@ -37,7 +37,7 @@ class GameRepository(private val context: Context) {
             AppDatabase.MIGRATION_2_3,
             AppDatabase.MIGRATION_3_4,
             AppDatabase.MIGRATION_4_5
-        ).build()
+        ).fallbackToDestructiveMigrationFrom(dropAllTables = true, 1).build()
     }
 
     private val _adminAuditLogs = MutableStateFlow<List<AdminAuditRecord>>(emptyList())

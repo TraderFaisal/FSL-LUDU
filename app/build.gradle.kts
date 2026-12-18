@@ -28,7 +28,17 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val rootDebugKeystore = file("${rootDir}/debug.keystore")
+
     signingConfigs {
+        if (rootDebugKeystore.exists()) {
+            create("debugConfig") {
+                storeFile = rootDebugKeystore
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         create("release") {
             val keystorePath =
                 System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
@@ -53,8 +63,11 @@ android {
             signingConfig = signingConfigs.getByName("release")
         }
 
-        // Uses Android Gradle Plugin's automatic debug signing.
+        // Uses root debug.keystore (registered in Firebase) when present; otherwise falls back to AGP's default debug signing.
         debug {
+            if (rootDebugKeystore.exists()) {
+                signingConfig = signingConfigs.getByName("debugConfig")
+            }
         }
     }
 

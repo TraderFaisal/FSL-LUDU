@@ -39,22 +39,16 @@ jobs:
 
       - name: Set up Android Debug Keystore for CI
         run: |
+          mkdir -p "$HOME/.android"
           if [ -f debug.keystore ]; then
-            echo "Using existing root debug.keystore"
+            cp debug.keystore "$HOME/.android/debug.keystore"
+            echo "Using existing root debug.keystore (mirrored to ~/.android/debug.keystore)"
           elif [ -f debug.keystore.base64 ]; then
             base64 -d debug.keystore.base64 > debug.keystore
-            echo "Decoded root debug.keystore from debug.keystore.base64"
+            cp debug.keystore "$HOME/.android/debug.keystore"
+            echo "Decoded debug.keystore from debug.keystore.base64 (also mirrored to ~/.android/debug.keystore)"
           else
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated ephemeral standard debug.keystore at root"
+            echo "::warning::No debug.keystore or debug.keystore.base64 found. AGP will generate an ephemeral debug keystore whose SHA-1 must be registered in Firebase for Google Sign-In."
           fi
 
       - name: Restore Firebase google-services.json if provided via Secrets
@@ -79,19 +73,23 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Verify Debug APK artifact exists and is non-empty
+      - name: Verify Debug APK artifact exists, is non-empty, and inspect signing cert
         run: |
           APK_FILES=$(find app/build/outputs/apk/debug -maxdepth 1 -name "*.apk" -type f)
           if [ -z "$APK_FILES" ]; then
             echo "ERROR: No APK generated under app/build/outputs/apk/debug/"
             exit 1
           fi
+          APKSIGNER=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
           for apk in $APK_FILES; do
             if [ ! -s "$apk" ]; then
               echo "ERROR: Generated APK is empty: $apk"
               exit 1
             fi
             ls -lh "$apk"
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify --print-certs "$apk"
+            fi
           done
 
       - name: Run Unit Tests

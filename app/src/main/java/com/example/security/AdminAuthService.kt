@@ -9,7 +9,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
@@ -293,14 +292,45 @@ class AdminAuthService(
     private fun generateRandomToken(byteCount: Int): String {
         val bytes = ByteArray(byteCount)
         secureRandom.nextBytes(bytes)
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        return encodeBase64(bytes, urlSafe = true, padded = false)
     }
 
     private fun derivePbkdf2Hash(passcode: String, salt: String): String {
         val spec = PBEKeySpec(passcode.toCharArray(), salt.toByteArray(Charsets.UTF_8), PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
         val encoded = factory.generateSecret(spec).encoded
-        return Base64.getEncoder().encodeToString(encoded)
+        return encodeBase64(encoded, urlSafe = false, padded = true)
+    }
+
+    private fun encodeBase64(bytes: ByteArray, urlSafe: Boolean, padded: Boolean): String {
+        val alphabet = if (urlSafe) {
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        } else {
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        }
+        val out = StringBuilder(((bytes.size + 2) / 3) * 4)
+        var i = 0
+        while (i < bytes.size) {
+            val b0 = bytes[i].toInt() and 0xFF
+            val b1 = if (i + 1 < bytes.size) bytes[i + 1].toInt() and 0xFF else 0
+            val b2 = if (i + 2 < bytes.size) bytes[i + 2].toInt() and 0xFF else 0
+            val triple = (b0 shl 16) or (b1 shl 8) or b2
+
+            out.append(alphabet[(triple ushr 18) and 0x3F])
+            out.append(alphabet[(triple ushr 12) and 0x3F])
+            if (i + 1 < bytes.size) {
+                out.append(alphabet[(triple ushr 6) and 0x3F])
+            } else if (padded) {
+                out.append('=')
+            }
+            if (i + 2 < bytes.size) {
+                out.append(alphabet[triple and 0x3F])
+            } else if (padded) {
+                out.append('=')
+            }
+            i += 3
+        }
+        return out.toString()
     }
 
     private fun constantTimeEquals(a: String, b: String): Boolean {
