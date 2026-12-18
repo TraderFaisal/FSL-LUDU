@@ -118,12 +118,13 @@ jobs:
             set -o pipefail
           fi
 
-      - name: Restore Firebase google-services.json if provided via Secrets
+      - name: Restore and validate Firebase google-services.json if provided via Secrets
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           set -euo pipefail
+          EXPECTED_PKG="com.aistudio.fslludo.kgzpx"
           if [ ! -f app/google-services.json ]; then
             if [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d ' \t\r\n' | base64 -d > app/google-services.json
@@ -131,16 +132,43 @@ jobs:
             elif [ -n "$GOOGLE_SERVICES_JSON" ]; then
               printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
               echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret"
-            else
-              echo "::warning::app/google-services.json is missing. Google Sign-In & Firebase will require app/google-services.json (or GOOGLE_SERVICES_JSON secret)."
             fi
           else
             echo "Found app/google-services.json in repository"
           fi
 
+          if [ -f app/google-services.json ]; then
+            python3 - <<'PY'
+          import json, sys
+          expected_pkg = "com.aistudio.fslludo.kgzpx"
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          project_id = data.get("project_info", {}).get("project_id", "")
+          clients = data.get("client", [])
+          packages = [
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+              for c in clients
+          ]
+          print(f"Firebase project_id: {project_id}")
+          print(f"Registered Android packages: {packages}")
+          if not project_id:
+              print("::error::app/google-services.json is missing project_info.project_id", file=sys.stderr)
+              sys.exit(1)
+          if expected_pkg not in packages:
+              print(f"::error::app/google-services.json does not register package '{expected_pkg}' (found: {packages})", file=sys.stderr)
+              sys.exit(1)
+          print("FIREBASE_MODE=ENABLED")
+          PY
+            echo "FIREBASE_MODE=ENABLED" >> "$GITHUB_ENV"
+          else
+            echo "::notice::app/google-services.json is not provided. Building FSL-LUDO Debug APK in functional Guest Mode (no fake Firebase config generated)."
+            echo "FIREBASE_MODE=GUEST_MODE_ONLY" >> "$GITHUB_ENV"
+          fi
+
       - name: Build Debug APK (clean)
         run: |
           set -euo pipefail
+          echo "Build Firebase mode: ${FIREBASE_MODE:-UNKNOWN}"
           ./gradlew clean :app:assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK integrity, alignment, metadata, and signatures

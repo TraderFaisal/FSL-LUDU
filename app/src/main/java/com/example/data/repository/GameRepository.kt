@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import com.example.data.local.*
 import com.example.data.remote.FirestoreRepository
+import com.example.firebase.FirebaseConfigState
+import com.example.firebase.FirebaseConfigStatus
 import com.example.model.*
 import com.example.security.AdminAuthService
 import com.example.security.AntiCheatEngine
@@ -220,14 +222,40 @@ class GameRepository(private val context: Context) {
     private val _passPlayControl = MutableStateFlow(PassPlayAdminControl())
     val passPlayControl: StateFlow<PassPlayAdminControl> = _passPlayControl.asStateFlow()
 
+    // ================= Firebase Config & Guest Mode State =================
+
+    private val _firebaseConfigState = MutableStateFlow<FirebaseConfigState>(
+        FirebaseConfigStatus.current(context.applicationContext)
+    )
+    val firebaseConfigState: StateFlow<FirebaseConfigState> = _firebaseConfigState.asStateFlow()
+
+    private val _guestModeConfig = MutableStateFlow(GuestModeConfig())
+    val guestModeConfig: StateFlow<GuestModeConfig> = _guestModeConfig.asStateFlow()
+
+    private val _isGuestMode = MutableStateFlow(false)
+    val isGuestMode: StateFlow<Boolean> = _isGuestMode.asStateFlow()
+
+    private val _lastGuestMigrationResult = MutableStateFlow<GuestMigrationResult?>(null)
+    val lastGuestMigrationResult: StateFlow<GuestMigrationResult?> = _lastGuestMigrationResult.asStateFlow()
+
     // ================= Cloud Firestore State & Analytics =================
 
-    val firestoreRepo: FirestoreRepository? by lazy {
-        runCatching {
-            if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
-                FirestoreRepository(context.applicationContext)
-            } else null
-        }.getOrNull()
+    val firestoreRepo: FirestoreRepository?
+        get() = createFirestoreRepoIfAvailable()
+
+    @Volatile
+    private var cachedFirestoreRepo: FirestoreRepository? = null
+
+    private fun createFirestoreRepoIfAvailable(): FirestoreRepository? {
+        if (!_firebaseConfigState.value.isAvailable) return null
+        cachedFirestoreRepo?.let { return it }
+        return synchronized(this) {
+            cachedFirestoreRepo ?: runCatching {
+                if (FirebaseConfigStatus.isInitialized(context.applicationContext)) {
+                    FirestoreRepository(context.applicationContext)
+                } else null
+            }.getOrNull().also { cachedFirestoreRepo = it }
+        }
     }
 
     private var boundUid: String? = null
@@ -778,6 +806,7 @@ class GameRepository(private val context: Context) {
     }
 
     private fun scheduleProfileCloudMirror(profile: UserProfile) {
+        if (_isGuestMode.value || !_firebaseConfigState.value.isAvailable) return
         val uid = boundUid ?: return
         val repo = firestoreRepo ?: return
         if (uid.isBlank()) return
@@ -793,20 +822,188 @@ class GameRepository(private val context: Context) {
         }
     }
 
+    fun refreshFirebaseConfigState(): FirebaseConfigState {
+        val state = FirebaseConfigStatus.current(context.applicationContext)
+        _firebaseConfigState.value = state
+        return state
+    }
+
+    fun enterGuestMode() {
+        clearCloudSession()
+        _isGuestMode.value = true
+        prefs.edit().putBoolean("guest_mode_active", true).apply()
+        val current = _userProfile.value
+        val guestName = if (current.username.isBlank() || current.username == "Ludo Champion") {
+            "Guest_Player"
+        } else {
+            current.username
+        }
+        val safeBoard = if (GuestModeConfig.isBasicFreeBoard(current.equippedBoardTheme)) {
+            current.equippedBoardTheme
+        } else {
+            "Classic Royal Wood"
+        }
+        _userProfile.value = current.copy(
+            username = guestName,
+            isGuest = true,
+            isVip = false,
+            vipDaysRemaining = 0,
+            equippedBoardTheme = safeBoard
+        )
+    }
+
+    fun exitGuestMode() {
+        _isGuestMode.value = false
+        prefs.edit().putBoolean("guest_mode_active", false).apply()
+    }
+
+    fun updateGuestModeConfig(config: GuestModeConfig) {
+        val sanitized = config.copy(
+            aiCoachDailyLimit = config.aiCoachDailyLimit.coerceIn(0, 50),
+            localHistoryLimit = config.localHistoryLimit.coerceIn(1, 100)
+        )
+        _guestModeConfig.value = sanitized
+        prefs.edit()
+            .putInt("guest_ai_daily_limit", sanitized.aiCoachDailyLimit)
+            .putInt("guest_local_history_limit", sanitized.localHistoryLimit)
+            .putBoolean("guest_allow_ai_limited", sanitized.allowAiCoachLimited)
+            .apply()
+    }
+
+    fun getVisibleMatchHistory(matches: List<MatchRecordEntity> = _recentMatches.value): List<MatchRecordEntity> {
+        return if (_isGuestMode.value) {
+            matches.take(_guestModeConfig.value.localHistoryLimit.coerceAtLeast(1))
+        } else {
+            matches
+        }
+    }
+
+    fun guestAiQuotaRemaining(): Int {
+        val cfg = _guestModeConfig.value
+        if (!cfg.allowAiCoachLimited) return 0
+        val today = todayKey()
+        val savedDay = prefs.getString("guest_ai_quota_day", "") ?: ""
+        val usedToday = if (savedDay == today) prefs.getInt("guest_ai_quota_used", 0) else 0
+        return (cfg.aiCoachDailyLimit - usedToday).coerceAtLeast(0)
+    }
+
+    fun consumeGuestAiQuota(): Pair<Boolean, String?> {
+        val cfg = _guestModeConfig.value
+        if (!cfg.allowAiCoachLimited || cfg.aiCoachDailyLimit <= 0) {
+            return false to GuestRestrictedFeature.AI_COACH_LIMIT.message
+        }
+        val today = todayKey()
+        val savedDay = prefs.getString("guest_ai_quota_day", "") ?: ""
+        val usedToday = if (savedDay == today) prefs.getInt("guest_ai_quota_used", 0) else 0
+        if (usedToday >= cfg.aiCoachDailyLimit) {
+            return false to "Guest Mode daily AI Coach limit reached (${cfg.aiCoachDailyLimit}/day). Sign in with Google to continue."
+        }
+        prefs.edit()
+            .putString("guest_ai_quota_day", today)
+            .putInt("guest_ai_quota_used", usedToday + 1)
+            .apply()
+        return true to null
+    }
+
+    fun isFeatureAllowedForCurrentSession(feature: GuestRestrictedFeature): Boolean {
+        if (!_isGuestMode.value) return true
+        val cfg = _guestModeConfig.value
+        return when (feature) {
+            GuestRestrictedFeature.CLOUD_SYNC -> cfg.allowCloudSync
+            GuestRestrictedFeature.GLOBAL_LEADERBOARD -> cfg.allowGlobalLeaderboard
+            GuestRestrictedFeature.ONLINE_MULTIPLAYER -> cfg.allowOnlineMultiplayer
+            GuestRestrictedFeature.PAYMENTS_BKASH -> cfg.allowBkashPayments
+            GuestRestrictedFeature.PREMIUM_BOARDS -> cfg.allowPremiumBoards
+            GuestRestrictedFeature.CLOUD_HISTORY -> cfg.allowCloudHistory
+            GuestRestrictedFeature.SUPPORT_TICKETS -> false
+            GuestRestrictedFeature.AI_COACH_LIMIT -> guestAiQuotaRemaining() > 0
+        }
+    }
+
+    internal fun buildMatchDedupKey(match: MatchRecordEntity): String {
+        val bucketMs = match.timestamp / 1000L
+        return "${match.mode}|${match.rank}|${match.coinsEarned}|${match.xpEarned}|${bucketMs}"
+    }
+
+    internal fun buildEligibleGuestBoards(currentUnlocked: Set<String>): Set<String> =
+        currentUnlocked.filter { GuestModeConfig.isBasicFreeBoard(it) }.toSet() +
+            GuestModeConfig.BASIC_FREE_BOARDS
+
+    fun migrateGuestDataForUid(
+        uid: String,
+        localMatches: List<MatchRecordEntity> = _recentMatches.value,
+        cloudProfileExisted: Boolean = false
+    ): GuestMigrationResult {
+        if (uid.isBlank()) {
+            return GuestMigrationResult(migrated = false)
+        }
+        val migratedFlagKey = "guest_migrated_for_uid_$uid"
+        if (prefs.getBoolean(migratedFlagKey, false)) {
+            return GuestMigrationResult(
+                migrated = false,
+                alreadyMigrated = true,
+                cloudProfileExisted = cloudProfileExisted
+            )
+        }
+
+        val knownKeys = prefs.getStringSet("guest_migrated_match_keys_$uid", emptySet())
+            ?.toMutableSet()
+            ?: mutableSetOf()
+        val eligibleBoards = buildEligibleGuestBoards(_unlockedBoards.value)
+        val mergedBoards = _unlockedBoards.value + eligibleBoards
+        _unlockedBoards.value = mergedBoards
+
+        var newlyMigratedMatches = 0
+        localMatches.forEach { match ->
+            val key = buildMatchDedupKey(match)
+            if (knownKeys.add(key)) {
+                newlyMigratedMatches++
+            }
+        }
+
+        prefs.edit()
+            .putStringSet("unlocked_boards", mergedBoards)
+            .putStringSet("guest_migrated_match_keys_$uid", knownKeys)
+            .putBoolean(migratedFlagKey, true)
+            .putBoolean("guest_mode_active", false)
+            .apply()
+
+        val result = GuestMigrationResult(
+            migrated = true,
+            alreadyMigrated = false,
+            cloudProfileExisted = cloudProfileExisted,
+            migratedMatchCount = newlyMigratedMatches,
+            preservedLocalSettings = true
+        )
+        _lastGuestMigrationResult.value = result
+        return result
+    }
+
     fun bindAuthenticatedSession(user: FirebaseUser) {
         val uid = user.uid
         if (uid.isBlank()) return
-        if (boundUid == uid && cloudSessionJobs.isNotEmpty()) return
+        val wasGuest = _isGuestMode.value || _userProfile.value.isGuest
+        if (boundUid == uid && cloudSessionJobs.isNotEmpty() && !wasGuest) return
 
+        val localSnapshotBeforeBind = _userProfile.value
+        val localMatchesBeforeBind = _recentMatches.value
+        exitGuestMode()
         clearCloudSession()
         boundUid = uid
         val repo = firestoreRepo ?: return
 
         cloudSessionJobs += scope.launch {
-            val onboardResult = repo.ensureUserOnboarded(user, _userProfile.value)
+            val onboardResult = repo.ensureUserOnboarded(user, localSnapshotBeforeBind)
             onboardResult.onSuccess { profile ->
                 _cloudUserProfile.value = profile
                 applyCloudProfileLocally(profile)
+                if (wasGuest) {
+                    migrateGuestDataForUid(
+                        uid = uid,
+                        localMatches = localMatchesBeforeBind,
+                        cloudProfileExisted = profile.totalMatches > 0 || profile.lastLoginAtMs > 0L
+                    )
+                }
                 val isStaff = user.isEmailVerified && (
                     user.email.equals(INITIAL_SUPER_ADMIN_EMAIL, ignoreCase = true) ||
                         profile.roleEnum().isStaff()
@@ -1155,8 +1352,11 @@ class GameRepository(private val context: Context) {
     }
 
     fun effectiveUserRole(authUser: FirebaseUser? = null): UserRole {
+        if (_isGuestMode.value) return UserRole.USER
         val current = authUser ?: runCatching {
-            if (FirebaseApp.getApps(context.applicationContext).isNotEmpty()) Firebase.auth.currentUser else null
+            if (_firebaseConfigState.value.isAvailable && FirebaseConfigStatus.isInitialized(context.applicationContext)) {
+                Firebase.auth.currentUser
+            } else null
         }.getOrNull()
         val emailVerifiedSuper = current != null &&
             current.isEmailVerified &&
@@ -1217,6 +1417,9 @@ class GameRepository(private val context: Context) {
         senderNumber: String,
         trxId: String
     ): AdminActionResult<PaymentOrder> {
+        if (_isGuestMode.value || !_firebaseConfigState.value.isAvailable) {
+            return AdminActionResult.Unauthorized(GuestRestrictedFeature.PAYMENTS_BKASH.message)
+        }
         val cleanTrx = trxId.uppercase().trim()
         if (cleanTrx.length < 4) {
             return AdminActionResult.Rejected("Enter a valid Transaction ID (min 4 characters).")
@@ -1254,6 +1457,9 @@ class GameRepository(private val context: Context) {
         senderNumber: String,
         trxId: String
     ): PaymentOrder {
+        if (_isGuestMode.value || !_firebaseConfigState.value.isAvailable) {
+            throw SecurityException(GuestRestrictedFeature.PAYMENTS_BKASH.message)
+        }
         val currentUser = _userProfile.value
         val orderId = "FSL-" + (1000..9999).random() + "-" + (10..99).random()
         val autoApprove = _adminConfig.value.isAutoApprove
@@ -1827,21 +2033,23 @@ class GameRepository(private val context: Context) {
                     tokensCaptured = capturesCount
                 )
             )
-            firestoreRepo?.syncMatchResult(
-                roomId = roomId,
-                mode = mode,
-                won = won,
-                coinsEarned = coinsEarned,
-                xpEarned = xpEarned,
-                capturesCount = capturesCount,
-                matchSessionId = matchSessionId,
-                roomType = roomType,
-                totalRolls = totalRolls,
-                durationMs = durationMs,
-                verificationStatus = verificationStatus,
-                stateHash = stateHash,
-                winnerSummary = winnerSummary
-            )
+            if (!_isGuestMode.value && !boundUid.isNullOrBlank()) {
+                firestoreRepo?.syncMatchResult(
+                    roomId = roomId,
+                    mode = mode,
+                    won = won,
+                    coinsEarned = coinsEarned,
+                    xpEarned = xpEarned,
+                    capturesCount = capturesCount,
+                    matchSessionId = matchSessionId,
+                    roomType = roomType,
+                    totalRolls = totalRolls,
+                    durationMs = durationMs,
+                    verificationStatus = verificationStatus,
+                    stateHash = stateHash,
+                    winnerSummary = winnerSummary
+                )
+            }
         }
     }
 
@@ -1876,6 +2084,7 @@ class GameRepository(private val context: Context) {
     }
 
     fun buyShopItem(item: ShopItem): Boolean {
+        if (_isGuestMode.value) return false
         val profile = _userProfile.value
         if (profile.coins >= item.priceCoins && profile.gems >= item.priceGems) {
             updateProfile { p ->
@@ -1924,6 +2133,12 @@ class GameRepository(private val context: Context) {
     }
 
     private fun loadExtrasFromPrefs() {
+        _isGuestMode.value = prefs.getBoolean("guest_mode_active", false)
+        _guestModeConfig.value = GuestModeConfig(
+            aiCoachDailyLimit = prefs.getInt("guest_ai_daily_limit", GuestModeConfig.DEFAULT_AI_COACH_DAILY_LIMIT).coerceIn(0, 50),
+            localHistoryLimit = prefs.getInt("guest_local_history_limit", GuestModeConfig.DEFAULT_LOCAL_HISTORY_LIMIT).coerceIn(1, 100),
+            allowAiCoachLimited = prefs.getBoolean("guest_allow_ai_limited", true)
+        )
         val savedBoards = prefs.getStringSet("unlocked_boards", null)
         if (savedBoards != null) {
             _unlockedBoards.value = savedBoards
@@ -1978,12 +2193,18 @@ class GameRepository(private val context: Context) {
     }
 
     fun isBoardUnlocked(boardName: String, shopMatchName: String): Boolean {
+        if (_isGuestMode.value) {
+            return GuestModeConfig.isBasicFreeBoard(boardName, shopMatchName)
+        }
         if (_userProfile.value.isVip) return true
         val set = _unlockedBoards.value
         return set.contains(boardName) || set.contains(shopMatchName)
     }
 
     fun unlockAndEquipBoard(boardName: String, shopMatchName: String, coinCost: Int, gemCost: Int): Boolean {
+        if (_isGuestMode.value && !GuestModeConfig.isBasicFreeBoard(boardName, shopMatchName, coinCost)) {
+            return false
+        }
         if (isBoardUnlocked(boardName, shopMatchName)) {
             equipBoardByName(boardName)
             return true
@@ -2009,6 +2230,9 @@ class GameRepository(private val context: Context) {
     }
 
     fun equipBoardByName(boardName: String) {
+        if (_isGuestMode.value && !GuestModeConfig.isBasicFreeBoard(boardName)) {
+            return
+        }
         updateProfile { it.copy(equippedBoardTheme = boardName) }
         _shopItems.value = _shopItems.value.map {
             if (it.category == ShopCategory.BOARD_THEMES) {

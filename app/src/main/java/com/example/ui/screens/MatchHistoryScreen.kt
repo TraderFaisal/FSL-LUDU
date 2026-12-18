@@ -36,6 +36,8 @@ import java.util.Locale
 fun MatchHistoryScreen(
     userProfile: UserProfile,
     matches: List<MatchRecordEntity>,
+    isGuestMode: Boolean = false,
+    guestHistoryLimit: Int = 10,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -86,8 +88,12 @@ fun MatchHistoryScreen(
                     )
                 }
                 Text(
-                    text = "Career Record • ${userProfile.winRate}% Win Rate",
-                    color = SecondaryNeon,
+                    text = if (isGuestMode) {
+                        "Guest Mode • Last $guestHistoryLimit Local Matches"
+                    } else {
+                        "Career Record • ${userProfile.winRate}% Win Rate"
+                    },
+                    color = if (isGuestMode) PrimaryGold else SecondaryNeon,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
                 )

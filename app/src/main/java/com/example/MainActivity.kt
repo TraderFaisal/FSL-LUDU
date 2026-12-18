@@ -24,12 +24,17 @@ import androidx.navigation.compose.rememberNavController
 import com.example.auth.GoogleAuthManager
 import com.example.auth.authStateFlow
 import com.example.core.localization.LocalAppStrings
+import com.example.firebase.FirebaseConfigState
+import com.example.firebase.FirebaseConfigStatus
 import com.example.firebase.configureAppCheck
 import com.example.model.AccountStatus
+import com.example.model.AdminActionResult
 import com.example.model.GameMode
+import com.example.model.GuestRestrictedFeature
 import com.example.model.PremiumCategory
 import com.example.model.SeatConfig
 import com.example.ui.components.AccountStatusGateScreen
+import com.example.ui.components.GuestUpgradeDialog
 import com.example.ui.components.MaintenanceModeOverlay
 import com.example.ui.components.PlayerAiAssistantDialog
 import com.example.ui.components.SupportCenterDialog
@@ -46,7 +51,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // App Check MUST be initialized before any Firebase Storage/Firestore/AI calls
-        configureAppCheck(this, intent)
+        val initialFirebaseState = configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         setContent {
@@ -57,12 +62,34 @@ class MainActivity : ComponentActivity() {
 
             val strings by ludoViewModel.strings.collectAsState()
             val currentLanguage by ludoViewModel.currentLanguage.collectAsState()
+            val isGuestMode by ludoViewModel.repository.isGuestMode.collectAsState()
+            val guestModeConfig by ludoViewModel.repository.guestModeConfig.collectAsState()
+            val firebaseConfigState by ludoViewModel.repository.firebaseConfigState.collectAsState()
+
+            val effectiveFirebaseState: FirebaseConfigState = remember(firebaseConfigState, initialFirebaseState) {
+                if (firebaseConfigState.isAvailable) firebaseConfigState else initialFirebaseState
+            }
 
             val firebaseUser by produceState<FirebaseUser?>(
-                initialValue = runCatching { Firebase.auth.currentUser }.getOrNull()
+                initialValue = runCatching {
+                    if (effectiveFirebaseState.isAvailable && FirebaseConfigStatus.isInitialized(context)) {
+                        Firebase.auth.currentUser
+                    } else null
+                }.getOrNull(),
+                key1 = effectiveFirebaseState.isAvailable
             ) {
+                if (!effectiveFirebaseState.isAvailable || !FirebaseConfigStatus.isInitialized(context)) {
+                    value = null
+                    return@produceState
+                }
                 val auth = runCatching { Firebase.auth }.getOrNull() ?: return@produceState
                 auth.authStateFlow().collect { value = it }
+            }
+
+            LaunchedEffect(firebaseUser?.uid) {
+                if (firebaseUser != null) {
+                    ludoViewModel.onAuthenticatedUser(firebaseUser!!)
+                }
             }
 
             CompositionLocalProvider(LocalAppStrings provides strings) {
@@ -72,7 +99,8 @@ class MainActivity : ComponentActivity() {
                         color = BackgroundDark
                     ) {
                         val activeUser = firebaseUser
-                        if (activeUser == null) {
+                        val canEnterMainApp = activeUser != null || isGuestMode
+                        if (!canEnterMainApp) {
                             val unauthNav = rememberNavController()
                             NavHost(
                                 navController = unauthNav,
@@ -105,16 +133,19 @@ class MainActivity : ComponentActivity() {
                                 composable("auth") {
                                     AuthScreen(
                                         credentialManager = credentialManager,
-                                        onSignedIn = { /* authStateFlow updates activeUser automatically */ }
+                                        firebaseConfigState = effectiveFirebaseState,
+                                        onSignedIn = { user ->
+                                            ludoViewModel.onAuthenticatedUser(user)
+                                        },
+                                        onContinueAsGuest = {
+                                            ludoViewModel.enterGuestMode()
+                                        }
                                     )
                                 }
                             }
                         } else {
-                            key(activeUser.uid) {
-                                LaunchedEffect(activeUser.uid) {
-                                    ludoViewModel.onAuthenticatedUser(activeUser)
-                                }
-
+                            val sessionKey = activeUser?.uid ?: "guest_session"
+                            key(sessionKey) {
                                 val userProfile by ludoViewModel.repository.userProfile.collectAsState()
                                 val friends by ludoViewModel.repository.friends.collectAsState()
                                 val shopItems by ludoViewModel.repository.shopItems.collectAsState()
@@ -167,52 +198,86 @@ class MainActivity : ComponentActivity() {
                                 val supportFeedback by ludoViewModel.supportActionFeedback.collectAsState()
                                 val mfaVerifiedThisSession by ludoViewModel.mfaVerifiedThisSession.collectAsState()
 
-                                val adminSessionToken = remember(adminAuthStatus) {
-                                    ludoViewModel.repository.adminAuthService.getActiveSessionTokenOrNull()
+                                val isGuestSession = activeUser == null && isGuestMode
+
+                                val adminSessionToken = remember(adminAuthStatus, isGuestSession) {
+                                    if (isGuestSession) null else ludoViewModel.repository.adminAuthService.getActiveSessionTokenOrNull()
                                 }
                                 val effectiveRole = remember(
-                                    activeUser.uid,
-                                    activeUser.email,
-                                    activeUser.isEmailVerified,
+                                    activeUser?.uid,
+                                    activeUser?.email,
+                                    activeUser?.isEmailVerified,
+                                    isGuestSession,
                                     cloudUserProfile,
                                     myAdminRoleRecord
                                 ) {
-                                    ludoViewModel.repository.effectiveUserRole(activeUser)
+                                    if (isGuestSession) {
+                                        com.example.model.UserRole.USER
+                                    } else {
+                                        ludoViewModel.repository.effectiveUserRole(activeUser)
+                                    }
                                 }
-                                val isStaffUser = activeUser.isEmailVerified && effectiveRole.isStaff()
+                                val isStaffUser = !isGuestSession && activeUser?.isEmailVerified == true && effectiveRole.isStaff()
 
                                 var showPlayerAiDialog by remember { mutableStateOf(false) }
                                 var showSupportDialog by remember { mutableStateOf(false) }
+                                var pendingUpgradeFeature by remember { mutableStateOf<GuestRestrictedFeature?>(null) }
+                                var showGuestUpgradeAuthScreen by remember { mutableStateOf(false) }
 
                                 val signOutAction: () -> Unit = {
-                                    GoogleAuthManager.signOut(
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                        onBeforeAuthSignOut = {
-                                            ludoViewModel.prepareForSignOut()
-                                        }
-                                    )
+                                    if (isGuestSession) {
+                                        ludoViewModel.exitGuestMode()
+                                    } else {
+                                        GoogleAuthManager.signOut(
+                                            credentialManager = credentialManager,
+                                            scope = scope,
+                                            onBeforeAuthSignOut = {
+                                                ludoViewModel.prepareForSignOut()
+                                            }
+                                        )
+                                    }
                                 }
 
                                 val deleteAccountAction: () -> Unit = {
-                                    scope.launch {
-                                        val res = GoogleAuthManager.deleteAccountWithCleanup(credentialManager) { uid ->
-                                            ludoViewModel.prepareForSignOut()
-                                            ludoViewModel.repository.firestoreRepo?.deleteUserAccountData(uid)
-                                        }
-                                        if (res.isFailure) {
-                                            Toast.makeText(
-                                                context,
-                                                res.exceptionOrNull()?.localizedMessage
-                                                    ?: "Please sign out and sign back in with Google before deleting your account.",
-                                                Toast.LENGTH_LONG
-                                            ).show()
+                                    if (!isGuestSession) {
+                                        scope.launch {
+                                            val res = GoogleAuthManager.deleteAccountWithCleanup(credentialManager) { uid ->
+                                                ludoViewModel.prepareForSignOut()
+                                                ludoViewModel.repository.firestoreRepo?.deleteUserAccountData(uid)
+                                            }
+                                            if (res.isFailure) {
+                                                Toast.makeText(
+                                                    context,
+                                                    res.exceptionOrNull()?.localizedMessage
+                                                        ?: "Please sign out and sign back in with Google before deleting your account.",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
                                         }
                                     }
                                 }
 
-                                val accountStatus = cloudUserProfile?.statusEnum() ?: AccountStatus.ACTIVE
+                                val accountStatus = if (isGuestSession) {
+                                    AccountStatus.ACTIVE
+                                } else {
+                                    cloudUserProfile?.statusEnum() ?: AccountStatus.ACTIVE
+                                }
                                 when {
+                                    showGuestUpgradeAuthScreen && isGuestSession -> {
+                                        AuthScreen(
+                                            credentialManager = credentialManager,
+                                            firebaseConfigState = effectiveFirebaseState,
+                                            isUpgradeFlow = true,
+                                            onSignedIn = { user ->
+                                                showGuestUpgradeAuthScreen = false
+                                                ludoViewModel.onAuthenticatedUser(user)
+                                            },
+                                            onDismissUpgrade = {
+                                                showGuestUpgradeAuthScreen = false
+                                            }
+                                        )
+                                    }
+
                                     accountStatus != AccountStatus.ACTIVE -> {
                                         AccountStatusGateScreen(
                                             status = accountStatus,
@@ -222,7 +287,7 @@ class MainActivity : ComponentActivity() {
                                         )
                                     }
 
-                                    appSettings.maintenanceMode && !isStaffUser -> {
+                                    !isGuestSession && appSettings.maintenanceMode && !isStaffUser -> {
                                         MaintenanceModeOverlay(
                                             message = appSettings.maintenanceMessage,
                                             onOpenSupport = { showSupportDialog = true },
@@ -256,6 +321,10 @@ class MainActivity : ComponentActivity() {
                                                 HomeScreen(
                                                     userProfile = userProfile,
                                                     appSettings = appSettings,
+                                                    isGuestMode = isGuestSession,
+                                                    onUpgradeToGoogle = {
+                                                        showGuestUpgradeAuthScreen = true
+                                                    },
                                                     canFreeSpinToday = ludoViewModel.repository.canFreeSpinToday,
                                                     readyMissionsCount = readyMissions,
                                                     monetagConfig = homeMonetag,
@@ -268,6 +337,32 @@ class MainActivity : ComponentActivity() {
                                                             "game_mode_friends" -> navController.navigate("game_mode/friends")
                                                             "game_mode_pass_play" -> navController.navigate("game_mode/pass_play")
                                                             "game_mode_team" -> navController.navigate("game_mode/team")
+                                                            "online_multiplayer", "lobby", "tournament" -> {
+                                                                if (isGuestSession) {
+                                                                    pendingUpgradeFeature = GuestRestrictedFeature.ONLINE_MULTIPLAYER
+                                                                } else {
+                                                                    navController.navigate(route)
+                                                                }
+                                                            }
+                                                            "leaderboard" -> {
+                                                                if (isGuestSession) {
+                                                                    pendingUpgradeFeature = GuestRestrictedFeature.GLOBAL_LEADERBOARD
+                                                                } else {
+                                                                    navController.navigate(route)
+                                                                }
+                                                            }
+                                                            "shop_paid_plans" -> {
+                                                                if (isGuestSession) {
+                                                                    pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                                } else {
+                                                                    navController.navigate(route)
+                                                                }
+                                                            }
+                                                            "admin_panel" -> {
+                                                                if (isStaffUser) {
+                                                                    navController.navigate(route)
+                                                                }
+                                                            }
                                                             "home" -> { /* already home */ }
                                                             else -> navController.navigate(route)
                                                         }
@@ -277,28 +372,54 @@ class MainActivity : ComponentActivity() {
                                                         navController.navigate("game")
                                                     },
                                                     onOpenAiCoach = { showPlayerAiDialog = true },
-                                                    onOpenSupport = { showSupportDialog = true }
+                                                    onOpenSupport = {
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.SUPPORT_TICKETS
+                                                        } else {
+                                                            showSupportDialog = true
+                                                        }
+                                                    }
                                                 )
                                             }
 
                                             composable("board_studio") {
+                                                val effectiveUnlockedBoards = remember(unlockedBoards, isGuestSession) {
+                                                    if (isGuestSession) {
+                                                        com.example.model.GuestModeConfig.BASIC_FREE_BOARDS
+                                                    } else {
+                                                        unlockedBoards
+                                                    }
+                                                }
                                                 BoardStudioScreen(
                                                     userProfile = userProfile,
-                                                    unlockedBoards = unlockedBoards,
+                                                    unlockedBoards = effectiveUnlockedBoards,
                                                     adminConfig = adminConfig,
                                                     onEquipBoard = { theme ->
-                                                        ludoViewModel.repository.equipBoardByName(theme.name)
+                                                        if (isGuestSession && !com.example.model.GuestModeConfig.isBasicFreeBoard(theme.name, theme.shopMatchName, theme.priceCoins)) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PREMIUM_BOARDS
+                                                        } else {
+                                                            ludoViewModel.repository.equipBoardByName(theme.name)
+                                                        }
                                                     },
                                                     onUnlockBoard = { theme ->
-                                                        ludoViewModel.repository.unlockAndEquipBoard(
-                                                            boardName = theme.name,
-                                                            shopMatchName = theme.shopMatchName,
-                                                            coinCost = theme.priceCoins,
-                                                            gemCost = theme.priceGems
-                                                        )
+                                                        if (isGuestSession && !com.example.model.GuestModeConfig.isBasicFreeBoard(theme.name, theme.shopMatchName, theme.priceCoins)) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PREMIUM_BOARDS
+                                                            false
+                                                        } else {
+                                                            ludoViewModel.repository.unlockAndEquipBoard(
+                                                                boardName = theme.name,
+                                                                shopMatchName = theme.shopMatchName,
+                                                                coinCost = theme.priceCoins,
+                                                                gemCost = theme.priceGems
+                                                            )
+                                                        }
                                                     },
                                                     onSubmitBdtPurchase = { pkg, method, num, trx ->
-                                                        ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, num, trx)
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                        } else {
+                                                            ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, num, trx)
+                                                        }
                                                     },
                                                     onBack = { navController.popBackStack() }
                                                 )
@@ -322,7 +443,11 @@ class MainActivity : ComponentActivity() {
                                                         ludoViewModel.repository.unlockAndEquipVictoryEffect(style, useGems)
                                                     },
                                                     onSubmitBdtPurchase = { pkg, method, num, trx ->
-                                                        ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, num, trx)
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                        } else {
+                                                            ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, num, trx)
+                                                        }
                                                     },
                                                     onBack = { navController.popBackStack() }
                                                 )
@@ -360,9 +485,14 @@ class MainActivity : ComponentActivity() {
                                             }
 
                                             composable("match_history") {
+                                                val visibleMatches = remember(recentMatches, isGuestSession, guestModeConfig.localHistoryLimit) {
+                                                    ludoViewModel.repository.getVisibleMatchHistory(recentMatches)
+                                                }
                                                 MatchHistoryScreen(
                                                     userProfile = userProfile,
-                                                    matches = recentMatches,
+                                                    matches = visibleMatches,
+                                                    isGuestMode = isGuestSession,
+                                                    guestHistoryLimit = guestModeConfig.localHistoryLimit,
                                                     onBack = { navController.popBackStack() }
                                                 )
                                             }
@@ -553,23 +683,40 @@ class MainActivity : ComponentActivity() {
                                                 ProfileScreen(
                                                     userProfile = userProfile,
                                                     userRole = effectiveRole,
-                                                    userEmail = activeUser.email.orEmpty(),
+                                                    userEmail = activeUser?.email.orEmpty(),
+                                                    isGuestMode = isGuestSession,
+                                                    onUpgradeToGoogle = {
+                                                        showGuestUpgradeAuthScreen = true
+                                                    },
                                                     onUpdateProfile = { newName, newAvatar ->
                                                         ludoViewModel.repository.updateUsernameAndAvatar(newName, newAvatar)
                                                     },
                                                     onOpenHistory = { navController.navigate("match_history") },
                                                     onOpenBoardStudio = { navController.navigate("board_studio") },
-                                                    onOpenSupport = { showSupportDialog = true },
+                                                    onOpenSupport = {
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.SUPPORT_TICKETS
+                                                        } else {
+                                                            showSupportDialog = true
+                                                        }
+                                                    },
                                                     onDeleteAccount = deleteAccountAction,
                                                     onBack = { navController.popBackStack() }
                                                 )
                                             }
 
                                             composable("leaderboard") {
-                                                LeaderboardScreen(
-                                                    leaderboard = leaderboard,
-                                                    onBack = { navController.popBackStack() }
-                                                )
+                                                if (isGuestSession) {
+                                                    LaunchedEffect(Unit) {
+                                                        pendingUpgradeFeature = GuestRestrictedFeature.GLOBAL_LEADERBOARD
+                                                        navController.popBackStack()
+                                                    }
+                                                } else {
+                                                    LeaderboardScreen(
+                                                        leaderboard = leaderboard,
+                                                        onBack = { navController.popBackStack() }
+                                                    )
+                                                }
                                             }
 
                                             composable("friends") {
@@ -606,7 +753,9 @@ class MainActivity : ComponentActivity() {
                                                         ludoViewModel.recordMonetagTrigger(pl, clicked, err)
                                                     },
                                                     onBuyOrEquip = { item ->
-                                                        if (item.isUnlocked) {
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PREMIUM_BOARDS
+                                                        } else if (item.isUnlocked) {
                                                             ludoViewModel.repository.equipShopItem(item)
                                                         } else {
                                                             ludoViewModel.repository.buyShopItem(item)
@@ -616,16 +765,29 @@ class MainActivity : ComponentActivity() {
                                                         ludoViewModel.repository.createPackageForShopItem(item)
                                                     },
                                                     onSubmitBkashOrder = { pkg, senderNum, trxId ->
-                                                        ludoViewModel.repository.submitBkashPaymentOrder(pkg, senderNum, trxId)
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                        } else {
+                                                            ludoViewModel.repository.submitBkashPaymentOrder(pkg, senderNum, trxId)
+                                                        }
                                                     },
                                                     onSubmitManualBdtOrder = { pkg, method, senderNum, trxId ->
-                                                        ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, senderNum, trxId)
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                        } else {
+                                                            ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, senderNum, trxId)
+                                                        }
                                                     },
                                                     onSubmitManualBdtOrderValidated = { pkg, method, senderNum, trxId ->
-                                                        ludoViewModel.repository.submitManualBdtPaymentOrderValidated(pkg, method, senderNum, trxId)
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                            AdminActionResult.Unauthorized(GuestRestrictedFeature.PAYMENTS_BKASH.message)
+                                                        } else {
+                                                            ludoViewModel.repository.submitManualBdtPaymentOrderValidated(pkg, method, senderNum, trxId)
+                                                        }
                                                     },
                                                     onNavigateToAdmin = {
-                                                        navController.navigate("admin_panel")
+                                                        if (isStaffUser) navController.navigate("admin_panel")
                                                     },
                                                     onBack = { navController.popBackStack() }
                                                 )
@@ -656,7 +818,9 @@ class MainActivity : ComponentActivity() {
                                                         ludoViewModel.recordMonetagTrigger(pl, clicked, err)
                                                     },
                                                     onBuyOrEquip = { item ->
-                                                        if (item.isUnlocked) {
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PREMIUM_BOARDS
+                                                        } else if (item.isUnlocked) {
                                                             ludoViewModel.repository.equipShopItem(item)
                                                         } else {
                                                             ludoViewModel.repository.buyShopItem(item)
@@ -666,27 +830,46 @@ class MainActivity : ComponentActivity() {
                                                         ludoViewModel.repository.createPackageForShopItem(item)
                                                     },
                                                     onSubmitBkashOrder = { pkg, senderNum, trxId ->
-                                                        ludoViewModel.repository.submitBkashPaymentOrder(pkg, senderNum, trxId)
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                        } else {
+                                                            ludoViewModel.repository.submitBkashPaymentOrder(pkg, senderNum, trxId)
+                                                        }
                                                     },
                                                     onSubmitManualBdtOrder = { pkg, method, senderNum, trxId ->
-                                                        ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, senderNum, trxId)
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                        } else {
+                                                            ludoViewModel.repository.submitManualBdtPaymentOrder(pkg, method, senderNum, trxId)
+                                                        }
                                                     },
                                                     onSubmitManualBdtOrderValidated = { pkg, method, senderNum, trxId ->
-                                                        ludoViewModel.repository.submitManualBdtPaymentOrderValidated(pkg, method, senderNum, trxId)
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.PAYMENTS_BKASH
+                                                            AdminActionResult.Unauthorized(GuestRestrictedFeature.PAYMENTS_BKASH.message)
+                                                        } else {
+                                                            ludoViewModel.repository.submitManualBdtPaymentOrderValidated(pkg, method, senderNum, trxId)
+                                                        }
                                                     },
                                                     onNavigateToAdmin = {
-                                                        navController.navigate("admin_panel")
+                                                        if (isStaffUser) navController.navigate("admin_panel")
                                                     },
                                                     onBack = { navController.popBackStack() }
                                                 )
                                             }
 
                                             composable("admin_panel") {
+                                                val staffUser = activeUser
+                                                if (isGuestSession || staffUser == null || !isStaffUser) {
+                                                    LaunchedEffect(Unit) {
+                                                        navController.popBackStack()
+                                                    }
+                                                } else {
                                                 AdminPanelScreen(
                                                     currentUserRole = effectiveRole,
-                                                    currentUserEmail = activeUser.email.orEmpty(),
-                                                    currentUserUid = activeUser.uid,
-                                                    isEmailVerified = activeUser.isEmailVerified,
+                                                    currentUserEmail = staffUser.email.orEmpty(),
+                                                    currentUserUid = staffUser.uid,
+                                                    isEmailVerified = staffUser.isEmailVerified,
                                                     mfaVerifiedThisSession = mfaVerifiedThisSession,
                                                     onMfaVerified = { verified ->
                                                         ludoViewModel.markMfaVerified(verified)
@@ -852,6 +1035,7 @@ class MainActivity : ComponentActivity() {
                                                     },
                                                     onBack = { navController.popBackStack() }
                                                 )
+                                                }
                                             }
 
                                             composable("achievements") {
@@ -897,7 +1081,9 @@ class MainActivity : ComponentActivity() {
                                                     soundManager = ludoViewModel.soundManager,
                                                     currentLanguage = currentLanguage,
                                                     currentUserRole = effectiveRole,
-                                                    isEmailVerified = activeUser.isEmailVerified,
+                                                    isEmailVerified = activeUser?.isEmailVerified == true,
+                                                    isGuestMode = isGuestSession,
+                                                    isGoogleSignInReady = effectiveFirebaseState.isGoogleSignInReady,
                                                     requireMfa = appSettings.requireAdminMfa,
                                                     adminAuthStatus = adminAuthStatus,
                                                     onClaimAdminPasscode = { pass ->
@@ -909,11 +1095,20 @@ class MainActivity : ComponentActivity() {
                                                     onLanguageChange = { lang ->
                                                         ludoViewModel.setLanguage(lang)
                                                     },
-                                                    onOpenSupport = { showSupportDialog = true },
+                                                    onOpenSupport = {
+                                                        if (isGuestSession) {
+                                                            pendingUpgradeFeature = GuestRestrictedFeature.SUPPORT_TICKETS
+                                                        } else {
+                                                            showSupportDialog = true
+                                                        }
+                                                    },
+                                                    onUpgradeToGoogle = {
+                                                        showGuestUpgradeAuthScreen = true
+                                                    },
                                                     onBack = { navController.popBackStack() },
                                                     onLogout = signOutAction,
                                                     onNavigateToAdmin = {
-                                                        navController.navigate("admin_panel")
+                                                        if (isStaffUser) navController.navigate("admin_panel")
                                                     }
                                                 )
                                             }
@@ -921,11 +1116,23 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
+                                pendingUpgradeFeature?.let { restricted ->
+                                    GuestUpgradeDialog(
+                                        feature = restricted,
+                                        firebaseConfigState = effectiveFirebaseState,
+                                        onUpgradeWithGoogle = {
+                                            pendingUpgradeFeature = null
+                                            showGuestUpgradeAuthScreen = true
+                                        },
+                                        onDismiss = { pendingUpgradeFeature = null }
+                                    )
+                                }
+
                                 if (showPlayerAiDialog) {
                                     PlayerAiAssistantDialog(
                                         messages = playerChatMessages,
                                         aiState = playerAiState,
-                                        remainingQuota = ludoViewModel.remainingAiQuota(activeUser.uid),
+                                        remainingQuota = ludoViewModel.remainingAiQuota(activeUser?.uid ?: "guest_local"),
                                         aiEnabled = appSettings.aiEnabled,
                                         onSendPrompt = { prompt ->
                                             ludoViewModel.sendPlayerAiMessage(prompt)
@@ -937,7 +1144,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
 
-                                if (showSupportDialog) {
+                                if (showSupportDialog && !isGuestSession) {
                                     SupportCenterDialog(
                                         myTickets = myTicketsCloud,
                                         feedbackMessage = supportFeedback,

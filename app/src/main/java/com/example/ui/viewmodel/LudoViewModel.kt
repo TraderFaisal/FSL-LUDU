@@ -13,6 +13,7 @@ import com.example.core.sound.SoundManager
 import com.example.data.repository.GameRepository
 import com.example.engine.AIEngine
 import com.example.engine.LudoEngine
+import com.example.firebase.FirebaseConfigStatus
 import com.example.model.*
 import com.example.multiplayer.MultiplayerManager
 import com.google.firebase.Firebase
@@ -1131,6 +1132,24 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         repository.bindAuthenticatedSession(user)
     }
 
+    fun enterGuestMode() {
+        aiStreamJob?.cancel()
+        _playerChatMessages.value = emptyList()
+        _playerAiState.value = AiUiState.Idle
+        _adminAiState.value = AiUiState.Idle
+        _adminAiDraft.value = null
+        _mfaVerifiedThisSession.value = false
+        repository.adminAuthService.revokeSession()
+        repository.enterGuestMode()
+    }
+
+    fun exitGuestMode() {
+        aiStreamJob?.cancel()
+        _playerChatMessages.value = emptyList()
+        _playerAiState.value = AiUiState.Idle
+        repository.exitGuestMode()
+    }
+
     fun prepareForSignOut() {
         aiStreamJob?.cancel()
         _playerChatMessages.value = emptyList()
@@ -1153,7 +1172,11 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     // ================= Player AI Coach (Firebase AI Logic) =================
 
     fun remainingAiQuota(uid: String): Int =
-        aiService.remainingDailyQuota(uid, repository.appSettings.value)
+        if (repository.isGuestMode.value) {
+            repository.guestAiQuotaRemaining()
+        } else {
+            aiService.remainingDailyQuota(uid, repository.appSettings.value)
+        }
 
     fun clearPlayerAiChat() {
         aiStreamJob?.cancel()
@@ -1164,20 +1187,48 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     fun sendPlayerAiMessage(prompt: String) {
         val clean = prompt.trim()
         if (clean.isBlank()) return
-        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-            ?: repository.cloudUserProfile.value?.uid
-            ?: "anonymous"
+
+        val isGuest = repository.isGuestMode.value
+        val firebaseState = repository.refreshFirebaseConfigState()
 
         val userMsg = PlayerAiChatMessage(
             id = UUID.randomUUID().toString(),
             isUser = true,
             text = clean
         )
+        _playerChatMessages.value = _playerChatMessages.value + userMsg
+
+        if (!firebaseState.isAvailable) {
+            _playerAiState.value = AiUiState.Error(
+                "Live AI Coach is unavailable in this build (Firebase/cloud AI is not configured or offline). All local Ludo modes remain playable."
+            )
+            return
+        }
+
+        if (isGuest) {
+            val (allowed, reason) = repository.consumeGuestAiQuota()
+            if (!allowed) {
+                _playerAiState.value = AiUiState.Error(
+                    reason ?: GuestRestrictedFeature.AI_COACH_LIMIT.message
+                )
+                return
+            }
+        }
+
+        val uid = if (isGuest) {
+            "guest_local"
+        } else {
+            runCatching {
+                if (FirebaseConfigStatus.isInitialized(getApplication())) Firebase.auth.currentUser?.uid else null
+            }.getOrNull()
+                ?: repository.cloudUserProfile.value?.uid
+                ?: "anonymous"
+        }
+
         val assistantMsgId = UUID.randomUUID().toString()
-        val priorHistory: List<Content> = _playerChatMessages.value.takeLast(8).map { msg ->
+        val priorHistory: List<Content> = _playerChatMessages.value.dropLast(1).takeLast(8).map { msg ->
             content(role = if (msg.isUser) "user" else "model") { text(msg.text) }
         }
-        _playerChatMessages.value = _playerChatMessages.value + userMsg
         _playerAiState.value = AiUiState.Loading
 
         val state = _gameState.value
@@ -1197,7 +1248,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
                     gameContext = gameContext,
                     settings = repository.appSettings.value,
                     onLogUsage = { record ->
-                        repository.firestoreRepo?.logAiUsage(record)
+                        if (!isGuest) {
+                            repository.firestoreRepo?.logAiUsage(record)
+                        }
                     }
                 ).collect { chunk ->
                     when (chunk) {
@@ -1219,7 +1272,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _playerAiState.value = AiUiState.Error(e.localizedMessage ?: "AI Coach could not respond right now.")
+                _playerAiState.value = AiUiState.Error(
+                    e.localizedMessage ?: "AI Coach could not respond right now. Check your internet connection."
+                )
             }
         }
     }
@@ -1445,6 +1500,10 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun submitPlayerSupportTicket(subject: String, message: String, category: String = "General") {
+        if (repository.isGuestMode.value || !repository.firebaseConfigState.value.isAvailable) {
+            _supportActionFeedback.value = GuestRestrictedFeature.SUPPORT_TICKETS.message
+            return
+        }
         viewModelScope.launch {
             val res = repository.firestoreRepo?.submitSupportTicket(subject, message, category)
             _supportActionFeedback.value = if (res?.isSuccess == true) {
@@ -1456,6 +1515,10 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun submitPlayerReport(targetUid: String, targetRoomId: String, reason: String, details: String) {
+        if (repository.isGuestMode.value || !repository.firebaseConfigState.value.isAvailable) {
+            _supportActionFeedback.value = GuestRestrictedFeature.SUPPORT_TICKETS.message
+            return
+        }
         viewModelScope.launch {
             val res = repository.firestoreRepo?.submitUserReport(targetUid, targetRoomId, reason, details)
             _supportActionFeedback.value = if (res?.isSuccess == true) {

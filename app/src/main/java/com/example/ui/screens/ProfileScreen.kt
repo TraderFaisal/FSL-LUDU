@@ -39,6 +39,8 @@ fun ProfileScreen(
     userProfile: UserProfile,
     userRole: UserRole = UserRole.USER,
     userEmail: String = "",
+    isGuestMode: Boolean = false,
+    onUpgradeToGoogle: () -> Unit = {},
     onUpdateProfile: (username: String, avatarId: Int) -> Unit = { _, _ -> },
     onOpenHistory: () -> Unit = {},
     onOpenBoardStudio: () -> Unit = {},
@@ -171,7 +173,19 @@ fun ProfileScreen(
                 }
             }
 
-            if (userRole.isStaff()) {
+            if (isGuestMode) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "GUEST PLAYER • LOCAL DATA",
+                    color = TextDark,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(PrimaryGold)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            } else if (userRole.isStaff()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = userRole.title.uppercase(),
@@ -185,7 +199,7 @@ fun ProfileScreen(
                 )
             }
 
-            if (userEmail.isNotBlank()) {
+            if (!isGuestMode && userEmail.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = userEmail,
@@ -311,33 +325,54 @@ fun ProfileScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = onOpenSupport,
+        if (isGuestMode) {
+            Button(
+                onClick = onUpgradeToGoogle,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PrimaryGold,
+                    contentColor = TextDark
+                ),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .testTag("profile_support_btn")
+                    .testTag("profile_upgrade_google_btn")
             ) {
-                Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = SecondaryNeon, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Support", color = SecondaryNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "Sign in with Google to Sync & Unlock All Features",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
             }
-            OutlinedButton(
-                onClick = { showDeleteConfirm = true },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = LudoRed),
-                border = BorderStroke(1.dp, LudoRed.copy(alpha = 0.5f)),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("profile_delete_account_btn")
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = LudoRed, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Delete Account", color = LudoRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                OutlinedButton(
+                    onClick = onOpenSupport,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("profile_support_btn")
+                ) {
+                    Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = SecondaryNeon, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Support", color = SecondaryNeon, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { showDeleteConfirm = true },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = LudoRed),
+                    border = BorderStroke(1.dp, LudoRed.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("profile_delete_account_btn")
+                ) {
+                    Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = LudoRed, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Delete Account", color = LudoRed, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

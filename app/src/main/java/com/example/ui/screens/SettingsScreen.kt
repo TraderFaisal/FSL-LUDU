@@ -41,12 +41,15 @@ fun SettingsScreen(
     currentLanguage: AppLanguage,
     currentUserRole: UserRole = UserRole.USER,
     isEmailVerified: Boolean = false,
+    isGuestMode: Boolean = false,
+    isGoogleSignInReady: Boolean = true,
     requireMfa: Boolean = false,
     adminAuthStatus: AdminAuthStatus = AdminAuthStatus(),
     onClaimAdminPasscode: (String) -> AdminActionResult<String> = { AdminActionResult.Rejected("Unavailable") },
     onAuthenticateAdmin: (String) -> AdminActionResult<String> = { AdminActionResult.Unauthorized("Unavailable") },
     onLanguageChange: (AppLanguage) -> Unit,
     onOpenSupport: () -> Unit = {},
+    onUpgradeToGoogle: () -> Unit = {},
     onBack: () -> Unit,
     onLogout: () -> Unit,
     onNavigateToAdmin: () -> Unit = {},
@@ -327,6 +330,32 @@ fun SettingsScreen(
                 }
             }
 
+            if (isGuestMode) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PrimaryGold.copy(alpha = 0.16f))
+                        .border(1.dp, PrimaryGold.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                        .clickable { onUpgradeToGoogle() }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .testTag("settings_upgrade_google_btn")
+                ) {
+                    Text(
+                        text = if (isGoogleSignInReady) {
+                            "GUEST MODE • UPGRADE TO GOOGLE"
+                        } else {
+                            "GUEST MODE (LOCAL ONLY)"
+                        },
+                        color = PrimaryGold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
 
             Box(
@@ -339,7 +368,7 @@ fun SettingsScreen(
                     .testTag("settings_logout_btn")
             ) {
                 Text(
-                    text = "SIGN OUT (GOOGLE)",
+                    text = if (isGuestMode) "EXIT GUEST MODE" else "SIGN OUT (GOOGLE)",
                     color = LudoRed,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold

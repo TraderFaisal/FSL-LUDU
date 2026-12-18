@@ -44,6 +44,8 @@ import com.example.ui.theme.*
 fun HomeScreen(
     userProfile: UserProfile,
     appSettings: AppSettingsCloud = AppSettingsCloud(),
+    isGuestMode: Boolean = false,
+    onUpgradeToGoogle: () -> Unit = {},
     canFreeSpinToday: Boolean = false,
     readyMissionsCount: Int = 0,
     monetagConfig: AdSettingRecord? = null,
@@ -93,6 +95,49 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (isGuestMode) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF102447).copy(alpha = 0.92f))
+                        .border(1.dp, PrimaryGold.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .clickable { onUpgradeToGoogle() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("home_guest_banner")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SportsEsports,
+                            contentDescription = "Guest Mode",
+                            tint = PrimaryGold,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Guest Mode • Local play active",
+                            color = TextWhite,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = "SIGN IN",
+                        color = PrimaryGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
             if (appSettings.activeAnnouncement.isNotBlank()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

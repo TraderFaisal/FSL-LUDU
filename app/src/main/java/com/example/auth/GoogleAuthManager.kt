@@ -12,6 +12,8 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
+import com.example.firebase.FirebaseConfigState
+import com.example.firebase.FirebaseConfigStatus
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -53,10 +55,18 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
 object GoogleAuthManager {
 
     private fun safeFirebaseAuth(context: Context? = null): FirebaseAuth? {
-        if (context != null && FirebaseApp.getApps(context.applicationContext).isEmpty()) {
-            return null
+        if (context != null) {
+            val status = FirebaseConfigStatus.current(context)
+            if (!status.isAvailable || !FirebaseConfigStatus.isInitialized(context)) {
+                return null
+            }
         }
         return runCatching { Firebase.auth }.getOrNull()
+    }
+
+    fun isGoogleSignInAvailable(context: Context): Boolean {
+        val status = FirebaseConfigStatus.current(context)
+        return status.isGoogleSignInReady && resolveDefaultWebClientId(context) != null
     }
 
     fun attemptAutoSignIn(
@@ -67,7 +77,7 @@ object GoogleAuthManager {
         onUnauthenticated: () -> Unit
     ) {
         val auth = safeFirebaseAuth(context) ?: run {
-            Log.w(TAG, "FirebaseApp is not initialized; skipping silent auto-sign-in")
+            Log.i(TAG, "Firebase unavailable; skipping silent auto-sign-in (Guest Mode supported)")
             onUnauthenticated()
             return
         }
@@ -127,15 +137,18 @@ object GoogleAuthManager {
             onAuthError("Unable to launch Google Sign-In without an Activity context.")
             return
         }
+        val configState = FirebaseConfigStatus.current(context)
+        if (configState !is FirebaseConfigState.Available) {
+            onAuthError(configState.userMessage)
+            return
+        }
         val auth = safeFirebaseAuth(context) ?: run {
-            onAuthError(
-                "Firebase is not initialized in this APK. Ensure app/google-services.json is included when building."
-            )
+            onAuthError("Google Sign-In is unavailable in this build. Please continue as Guest.")
             return
         }
         val clientId = resolveDefaultWebClientId(context) ?: run {
             onAuthError(
-                "Google Sign-In configuration missing: default_web_client_id not found. Check app/google-services.json."
+                "Google Sign-In is not configured for this build (missing client ID). Please continue as Guest."
             )
             return
         }

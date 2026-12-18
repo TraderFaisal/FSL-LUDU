@@ -1,10 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -23,6 +26,8 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.auth.GoogleAuthManager
 import com.example.core.localization.LocalAppStrings
+import com.example.firebase.FirebaseConfigState
+import com.example.firebase.FirebaseConfigStatus
 import com.example.ui.components.AnimatedSemanticIcon
 import com.example.ui.components.StaggeredEntrance
 import com.example.ui.components.VectorDiceMiniIcon
@@ -32,30 +37,39 @@ import com.google.firebase.auth.FirebaseUser
 @Composable
 fun AuthScreen(
     credentialManager: CredentialManager,
+    firebaseConfigState: FirebaseConfigState = FirebaseConfigStatus.current(LocalContext.current),
+    isUpgradeFlow: Boolean = false,
     onSignedIn: (FirebaseUser) -> Unit = {},
+    onContinueAsGuest: () -> Unit = {},
+    onDismissUpgrade: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    val isGoogleReady = firebaseConfigState.isGoogleSignInReady &&
+        remember(context, firebaseConfigState) { GoogleAuthManager.isGoogleSignInAvailable(context) }
+
     var isSigningIn by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        GoogleAuthManager.attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = { user ->
-                isSigningIn = false
-                onSignedIn(user)
-            },
-            onUnauthenticated = {
-                isSigningIn = false
-            }
-        )
+    LaunchedEffect(isGoogleReady, isUpgradeFlow) {
+        if (isGoogleReady && !isUpgradeFlow) {
+            GoogleAuthManager.attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = { user ->
+                    isSigningIn = false
+                    onSignedIn(user)
+                },
+                onUnauthenticated = {
+                    isSigningIn = false
+                }
+            )
+        }
     }
 
     Box(
@@ -68,7 +82,7 @@ fun AuthScreen(
             )
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(24.dp)
+            .padding(horizontal = 22.dp, vertical = 18.dp)
             .testTag("auth_screen"),
         contentAlignment = Alignment.Center
     ) {
@@ -78,20 +92,25 @@ fun AuthScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 // Brand Logo Badge
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(84.dp)
+                        .size(86.dp)
                         .clip(CircleShape)
-                        .background(SurfaceCard)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(Color(0xFF1E3A6D), SurfaceCard)
+                            )
+                        )
                         .border(2.dp, PrimaryGold, CircleShape)
                 ) {
                     VectorDiceMiniIcon(size = 44.dp, tint = PrimaryGold, animated = true)
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Text(
                     text = strings.appName,
@@ -99,40 +118,58 @@ fun AuthScreen(
                     fontSize = 32.sp,
                     fontFamily = DisplayFontFamily,
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 1.2.sp
+                    letterSpacing = 1.4.sp
                 )
 
                 Text(
                     text = "CLOUD SYNC • FAIR DICE • AI COACH",
                     color = SecondaryNeon,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     fontFamily = TitleFontFamily,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.5.sp,
-                    modifier = Modifier.padding(top = 4.dp, bottom = 24.dp)
+                    modifier = Modifier.padding(top = 4.dp, bottom = 22.dp)
                 )
 
-                // Sign-In Card
+                // Modern Glassmorphism Card
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(SurfaceCard)
-                        .border(1.2.dp, SurfaceCardBorder, RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0xFF172643).copy(alpha = 0.88f),
+                                    SurfaceCard.copy(alpha = 0.92f)
+                                )
+                            )
+                        )
+                        .border(
+                            1.2.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    PrimaryGold.copy(alpha = 0.45f),
+                                    Color.White.copy(alpha = 0.14f),
+                                    SecondaryNeon.copy(alpha = 0.28f)
+                                )
+                            ),
+                            RoundedCornerShape(26.dp)
+                        )
                         .padding(22.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(
-                        text = "Sign in with Google",
+                        text = if (isUpgradeFlow) "Upgrade Your Account" else "Welcome to FSL LUDO",
                         color = TextWhite,
                         fontFamily = DisplayFontFamily,
                         fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
                     )
 
                     Text(
-                        text = "Your profile, coins, gems, board studio unlocks, and match statistics sync securely to Cloud Firestore.",
+                        text = "Guest users can play immediately with limited features. Sign in with Google to unlock cloud services and premium features.",
                         color = TextMuted,
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
@@ -143,14 +180,45 @@ fun AuthScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(SurfaceDark)
-                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xFF0A1426).copy(alpha = 0.72f))
+                            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
                             .padding(12.dp)
                     ) {
-                        AuthFeatureRow("SHIELD", "Cryptographically fair SecureRandom dice", AccentEmerald)
-                        AuthFeatureRow("TROPHY", "Cloud profile, match rooms & bKash orders", PrimaryGold)
-                        AuthFeatureRow("FIRE", "Live AI Coach powered by Firebase AI Logic", SecondaryNeon)
+                        AuthFeatureRow("SHIELD", "Instant Guest Play: AI, Pass & Play, Snake Ludo", AccentEmerald)
+                        AuthFeatureRow("TROPHY", "Google Sign-In: Cloud Sync, Rooms & Leaderboard", PrimaryGold)
+                        AuthFeatureRow("FIRE", "Extended AI Coach, bKash Store & Premium Boards", SecondaryNeon)
+                    }
+
+                    // Non-blocking notice when Firebase is unavailable in this APK build
+                    if (!isGoogleReady) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(PrimaryGold.copy(alpha = 0.12f))
+                                .border(1.dp, PrimaryGold.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+                                .padding(11.dp)
+                                .testTag("firebase_unavailable_banner")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = "Firebase Status",
+                                tint = PrimaryGold,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = firebaseConfigState.userMessage,
+                                color = TextWhite,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
 
                     if (!statusMessage.isNullOrBlank()) {
@@ -186,6 +254,7 @@ fun AuthScreen(
                         }
                     }
 
+                    // Primary: Continue with Google
                     Button(
                         onClick = {
                             isSigningIn = true
@@ -207,15 +276,16 @@ fun AuthScreen(
                                 onAuthCancelled = {
                                     isSigningIn = false
                                     isError = false
-                                    statusMessage = "Google Sign-In cancelled. Tap below to try again."
+                                    statusMessage = "Google Sign-In cancelled. You can retry or continue as Guest."
                                 }
                             )
                         },
-                        enabled = !isSigningIn,
+                        enabled = !isSigningIn && isGoogleReady,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Color.White,
                             contentColor = Color(0xFF0F172A),
-                            disabledContainerColor = Color.White.copy(alpha = 0.6f)
+                            disabledContainerColor = Color.White.copy(alpha = 0.28f),
+                            disabledContentColor = Color(0xFFE2E8F0).copy(alpha = 0.72f)
                         ),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
@@ -239,8 +309,8 @@ fun AuthScreen(
                         } else {
                             Icon(
                                 imageVector = Icons.Rounded.VerifiedUser,
-                                contentDescription = "Google",
-                                tint = Color(0xFF2563EB),
+                                contentDescription = "Google Sign-In",
+                                tint = if (isGoogleReady) Color(0xFF2563EB) else Color(0xFFCBD5E1),
                                 modifier = Modifier.size(20.dp)
                             )
                             Spacer(modifier = Modifier.width(10.dp))
@@ -253,19 +323,84 @@ fun AuthScreen(
                         }
                     }
 
+                    // Divider
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = Color.White.copy(alpha = 0.12f)
+                        )
+                        Text(
+                            text = "  OR  ",
+                            color = TextMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                        HorizontalDivider(
+                            modifier = Modifier.weight(1f),
+                            color = Color.White.copy(alpha = 0.12f)
+                        )
+                    }
+
+                    // Secondary: Continue as Guest (Always available & non-blocking!)
+                    OutlinedButton(
+                        onClick = {
+                            if (isUpgradeFlow && onDismissUpgrade != null) {
+                                onDismissUpgrade()
+                            } else {
+                                onContinueAsGuest()
+                            }
+                        },
+                        border = BorderStroke(
+                            1.4.dp,
+                            Brush.horizontalGradient(listOf(PrimaryGold, SecondaryNeon))
+                        ),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color(0xFF0E1D36).copy(alpha = 0.65f),
+                            contentColor = PrimaryGold
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .testTag("continue_as_guest_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SportsEsports,
+                            contentDescription = "Guest Mode",
+                            tint = PrimaryGold,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = if (isUpgradeFlow) "Back to Guest Game" else "Continue as Guest",
+                            fontFamily = DisplayFontFamily,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = TextWhite
+                        )
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Lock,
+                            imageVector = if (isGoogleReady) Icons.Rounded.Lock else Icons.Rounded.OfflinePin,
                             contentDescription = null,
                             tint = AccentEmerald,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                         Text(
-                            text = "Protected by Firebase Auth & App Check",
+                            text = if (isGoogleReady) {
+                                "Protected by Firebase Auth & App Check"
+                            } else {
+                                "Guest Mode runs locally on your device"
+                            },
                             color = TextMuted,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
