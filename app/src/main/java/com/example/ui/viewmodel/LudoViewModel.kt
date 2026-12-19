@@ -1287,7 +1287,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestAdminAiDraft(kind: String, extraContext: String = "") {
-        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
+        val uid = runCatching {
+            if (FirebaseConfigStatus.isInitialized(getApplication())) Firebase.auth.currentUser?.uid else null
+        }.getOrNull() ?: return
         val settings = repository.appSettings.value
         val summary = repository.realAnalyticsSummary.value
         val promptBody = when (kind) {
@@ -1356,7 +1358,9 @@ class LudoViewModel(application: Application) : AndroidViewModel(application) {
         ticket: SupportTicket,
         onResult: (category: String, priority: String, suggestedReply: String) -> Unit
     ) {
-        val uid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull() ?: return
+        val uid = runCatching {
+            if (FirebaseConfigStatus.isInitialized(getApplication())) Firebase.auth.currentUser?.uid else null
+        }.getOrNull() ?: return
         _adminAiState.value = AiUiState.Loading
         viewModelScope.launch {
             val res = aiService.triageSupportTicket(

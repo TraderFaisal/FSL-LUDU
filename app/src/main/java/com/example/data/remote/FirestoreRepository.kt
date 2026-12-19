@@ -73,9 +73,11 @@ class FirestoreRepository(
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 ) ?: UserCloudProfile(uid = user.uid, displayName = resolvedName, email = email)
 
+                val safeDisplayName = existing.displayName.ifBlank { resolvedName }.ifBlank { "Ludo Champion" }.take(64)
+                val safePhotoUrl = photoUrl.take(512)
                 val updates = mutableMapOf<String, Any>(
-                    "displayName" to (existing.displayName.ifBlank { resolvedName }),
-                    "photoUrl" to photoUrl,
+                    "displayName" to safeDisplayName,
+                    "photoUrl" to safePhotoUrl,
                     "lastLoginAtMs" to nowMs,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -83,7 +85,13 @@ class FirestoreRepository(
 
                 val effectiveRole = if (superEmail) UserRole.SUPER_ADMIN.name else existing.role
                 if (superEmail) {
-                    ensureAdminRecordForSuperAdmin(user.uid, email, resolvedName)
+                    try {
+                        ensureAdminRecordForSuperAdmin(user.uid, email, safeDisplayName)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        handleFirestoreError(e, OperationType.WRITE, "admins/${user.uid}")
+                    }
                 }
                 existing.copy(
                     uid = user.uid,
@@ -135,7 +143,13 @@ class FirestoreRepository(
                 )
                 userRef.set(payload).await()
                 if (superEmail) {
-                    ensureAdminRecordForSuperAdmin(user.uid, email, resolvedName)
+                    try {
+                        ensureAdminRecordForSuperAdmin(user.uid, email, resolvedName.take(64))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        handleFirestoreError(e, OperationType.WRITE, "admins/${user.uid}")
+                    }
                 }
                 UserCloudProfile(
                     docId = user.uid,
@@ -182,9 +196,15 @@ class FirestoreRepository(
 
             // Seed global app settings doc if Super Admin signs in and it doesn't exist yet
             if (superEmail) {
-                val settingsSnap = db.collection("app_settings").document("global").get().await()
-                if (!settingsSnap.exists()) {
-                    saveAppSettings(AppSettingsCloud(updatedByUid = user.uid))
+                try {
+                    val settingsSnap = db.collection("app_settings").document("global").get().await()
+                    if (!settingsSnap.exists()) {
+                        saveAppSettings(AppSettingsCloud(updatedByUid = user.uid))
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    handleFirestoreError(e, OperationType.WRITE, "app_settings/global")
                 }
             }
 
@@ -244,7 +264,10 @@ class FirestoreRepository(
         }
     }
 
-    fun observeCurrentUser(uid: String): Flow<UserCloudProfile?> = flow {
+    fun observeCurrentUser(
+        uid: String,
+        onError: ((Exception) -> Unit)? = null
+    ): Flow<UserCloudProfile?> = flow {
         if (uid.isBlank() || currentUidOrNull() != uid) {
             emit(null)
             return@flow
@@ -260,9 +283,13 @@ class FirestoreRepository(
                     val fsErr = unwrapFirestoreError(error)
                     if (fsErr == null && error is CancellationException) throw error
                     if (currentUidOrNull() == uid) {
-                        (fsErr ?: (error as? Exception))?.let { handleFirestoreError(it, OperationType.GET, path) }
+                        val handled = fsErr ?: (error as? Exception)
+                        handled?.let {
+                            handleFirestoreError(it, OperationType.GET, path)
+                            onError?.invoke(it)
+                        }
                     }
-                    throw error
+                    emit(null)
                 }
         )
     }
@@ -314,7 +341,10 @@ class FirestoreRepository(
         )
     }
 
-    fun observeMySupportTickets(uid: String): Flow<List<SupportTicket>> = flow {
+    fun observeMySupportTickets(
+        uid: String,
+        onError: ((Exception) -> Unit)? = null
+    ): Flow<List<SupportTicket>> = flow {
         if (uid.isBlank() || currentUidOrNull() != uid) {
             emit(emptyList())
             return@flow
@@ -333,14 +363,21 @@ class FirestoreRepository(
                     val fsErr = unwrapFirestoreError(error)
                     if (fsErr == null && error is CancellationException) throw error
                     if (currentUidOrNull() == uid) {
-                        (fsErr ?: (error as? Exception))?.let { handleFirestoreError(it, OperationType.LIST, path) }
+                        val handled = fsErr ?: (error as? Exception)
+                        handled?.let {
+                            handleFirestoreError(it, OperationType.LIST, path)
+                            onError?.invoke(it)
+                        }
                     }
-                    throw error
+                    emit(emptyList())
                 }
         )
     }
 
-    fun observeMyAiUsage(uid: String): Flow<List<AiUsageRecord>> = flow {
+    fun observeMyAiUsage(
+        uid: String,
+        onError: ((Exception) -> Unit)? = null
+    ): Flow<List<AiUsageRecord>> = flow {
         if (uid.isBlank() || currentUidOrNull() != uid) {
             emit(emptyList())
             return@flow
@@ -359,9 +396,13 @@ class FirestoreRepository(
                     val fsErr = unwrapFirestoreError(error)
                     if (fsErr == null && error is CancellationException) throw error
                     if (currentUidOrNull() == uid) {
-                        (fsErr ?: (error as? Exception))?.let { handleFirestoreError(it, OperationType.LIST, path) }
+                        val handled = fsErr ?: (error as? Exception)
+                        handled?.let {
+                            handleFirestoreError(it, OperationType.LIST, path)
+                            onError?.invoke(it)
+                        }
                     }
-                    throw error
+                    emit(emptyList())
                 }
         )
     }

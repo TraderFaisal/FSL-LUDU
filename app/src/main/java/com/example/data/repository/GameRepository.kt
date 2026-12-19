@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.util.Log
 import androidx.room.Room
 import com.example.data.local.*
 import com.example.data.remote.FirestoreRepository
@@ -15,9 +16,11 @@ import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -25,7 +28,10 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 class GameRepository(private val context: Context) {
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("GameRepository", "Background sync error", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + scopeExceptionHandler)
     private val prefs by lazy {
         context.applicationContext.getSharedPreferences("fsl_ludo_extras", Context.MODE_PRIVATE)
     }
@@ -989,12 +995,16 @@ class GameRepository(private val context: Context) {
         val localMatchesBeforeBind = _recentMatches.value
         exitGuestMode()
         clearCloudSession()
+        if (!_firebaseConfigState.value.isAvailable) {
+            refreshFirebaseConfigState()
+        }
         boundUid = uid
         val repo = firestoreRepo ?: return
 
         cloudSessionJobs += scope.launch {
             val onboardResult = repo.ensureUserOnboarded(user, localSnapshotBeforeBind)
             onboardResult.onSuccess { profile ->
+                _cloudSyncError.value = null
                 _cloudUserProfile.value = profile
                 applyCloudProfileLocally(profile)
                 if (wasGuest) {
@@ -1017,8 +1027,14 @@ class GameRepository(private val context: Context) {
         }
 
         cloudSessionJobs += scope.launch {
-            repo.observeCurrentUser(uid).collect { profile ->
+            repo.observeCurrentUser(
+                uid = uid,
+                onError = { err ->
+                    _cloudSyncError.value = err.localizedMessage ?: "Unable to sync player profile"
+                }
+            ).collect { profile ->
                 if (profile != null) {
+                    _cloudSyncError.value = null
                     _cloudUserProfile.value = profile
                     applyCloudProfileLocally(profile)
                     val isStaff = user.isEmailVerified && (

@@ -56,7 +56,10 @@ object FirebaseConfigStatus {
     private var cachedState: FirebaseConfigState? = null
 
     fun current(context: Context): FirebaseConfigState {
-        cachedState?.let { return it }
+        val cached = cachedState
+        if (cached != null && cached.isAvailable && cached.isGoogleSignInReady) {
+            return cached
+        }
         return initializeSafely(context)
     }
 

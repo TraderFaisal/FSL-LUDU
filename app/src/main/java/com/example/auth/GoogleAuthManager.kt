@@ -119,7 +119,8 @@ object GoogleAuthManager {
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Silent auto-sign-in skipped (${e.javaClass.simpleName}): ${e.message}")
                 onUnauthenticated()
             }
         }

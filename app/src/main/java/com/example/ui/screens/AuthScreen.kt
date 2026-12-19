@@ -48,15 +48,24 @@ fun AuthScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val isGoogleReady = firebaseConfigState.isGoogleSignInReady &&
-        remember(context, firebaseConfigState) { GoogleAuthManager.isGoogleSignInAvailable(context) }
+    var refreshNonce by remember { mutableIntStateOf(0) }
+    val resolvedConfigState = remember(context, firebaseConfigState, refreshNonce) {
+        if (firebaseConfigState.isGoogleSignInReady) {
+            firebaseConfigState
+        } else {
+            FirebaseConfigStatus.current(context)
+        }
+    }
+    val isGoogleReady = resolvedConfigState.isGoogleSignInReady &&
+        remember(context, resolvedConfigState) { GoogleAuthManager.isGoogleSignInAvailable(context) }
 
     var isSigningIn by remember { mutableStateOf(false) }
+    var interactiveSignInStarted by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isError by remember { mutableStateOf(false) }
 
     LaunchedEffect(isGoogleReady, isUpgradeFlow) {
-        if (isGoogleReady && !isUpgradeFlow) {
+        if (isGoogleReady && !isUpgradeFlow && !interactiveSignInStarted) {
             GoogleAuthManager.attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
@@ -66,7 +75,9 @@ fun AuthScreen(
                     onSignedIn(user)
                 },
                 onUnauthenticated = {
-                    isSigningIn = false
+                    if (!interactiveSignInStarted) {
+                        isSigningIn = false
+                    }
                 }
             )
         }
@@ -192,8 +203,8 @@ fun AuthScreen(
 
                     // Non-blocking notice when Firebase is unavailable in this APK build
                     if (!isGoogleReady) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
@@ -202,22 +213,49 @@ fun AuthScreen(
                                 .padding(11.dp)
                                 .testTag("firebase_unavailable_banner")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Info,
-                                contentDescription = "Firebase Status",
-                                tint = PrimaryGold,
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = "Firebase Status",
+                                    tint = PrimaryGold,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = resolvedConfigState.userMessage,
+                                    color = TextWhite,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    statusMessage = null
+                                    isError = false
+                                    refreshNonce++
+                                },
                                 modifier = Modifier
-                                    .padding(top = 1.dp)
-                                    .size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = firebaseConfigState.userMessage,
-                                color = TextWhite,
-                                fontSize = 11.5.sp,
-                                lineHeight = 16.sp,
-                                fontWeight = FontWeight.Medium
-                            )
+                                    .align(Alignment.End)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("firebase_retry_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = PrimaryGold,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Retry Connection",
+                                    color = PrimaryGold,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
 
@@ -257,6 +295,7 @@ fun AuthScreen(
                     // Primary: Continue with Google
                     Button(
                         onClick = {
+                            interactiveSignInStarted = true
                             isSigningIn = true
                             statusMessage = null
                             isError = false
@@ -266,17 +305,20 @@ fun AuthScreen(
                                 scope = scope,
                                 onAuthSuccess = { user ->
                                     isSigningIn = false
+                                    interactiveSignInStarted = false
                                     onSignedIn(user)
                                 },
                                 onAuthError = { err ->
                                     isSigningIn = false
+                                    interactiveSignInStarted = false
                                     isError = true
                                     statusMessage = err
                                 },
                                 onAuthCancelled = {
                                     isSigningIn = false
+                                    interactiveSignInStarted = false
                                     isError = false
-                                    statusMessage = "Google Sign-In cancelled. You can retry or continue as Guest."
+                                    statusMessage = "Google Sign-In cancelled. Ensure a Google account is signed in on this device, then retry or continue as Guest."
                                 }
                             )
                         },
